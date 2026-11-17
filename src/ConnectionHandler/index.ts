@@ -90,8 +90,10 @@ export class ConnectionHandler {
     const trimmedStack = this.eventStack.slice(Math.max(0, excessLength));
     const postData = this.generatePayload(trimmedStack);
 
+    // makeApiCall settles every outcome through its callback and never rejects,
+    // so the returned promise carries nothing and is deliberately not awaited.
     if (!this.actionableData?.actionableData?.respectDoNotTrack) {
-      makeApiCall(this.postApiUrl, postData, true, () => {});
+      void makeApiCall(this.postApiUrl, postData, true, () => {});
     }
   }
 
@@ -104,7 +106,7 @@ export class ConnectionHandler {
       this.checkPostData = true;
 
       if (!this.actionableData?.actionableData?.respectDoNotTrack) {
-        makeApiCall(this.postApiUrl, payload, false, (_data, error) => {
+        void makeApiCall(this.postApiUrl, payload, false, (_data, error) => {
           if (error) {
             this.eventStack = stackedEvents.concat(this.eventStack);
             console.warn(`Error sending beacon:`, error);

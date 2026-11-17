@@ -496,8 +496,11 @@ const sanitizeErrorMessage = (value: any): string | undefined => {
 
   // Closing brackets and trailing punctuation belong to the sentence, not the
   // URL: hls.js writes "... (http://host/list.json)" and the paren must survive.
+  // The scheme is capped at 32 characters: unbounded, the scheme run could be
+  // retried from every position of a long word with no "://" after it, which
+  // is quadratic in the message length. No real scheme is longer.
   const redacted = value.replace(
-    /[a-z][a-z0-9+.-]*:\/\/[^\s"'<>()\]]+/gi,
+    /[a-z][a-z0-9+.-]{0,31}:\/\/[^\s"'<>()\]]+/gi,
     (url) => redactUrl(url) ?? "",
   );
 

@@ -849,7 +849,13 @@ export const setupDashMonitoring = (
   // the ad period's start, over the period's duration. Nothing fires unless an
   // ad period is on screen.
   const handleAdProgressTick = () => {
-    if (!openAsset || !(openAsset.durationMs! > 0)) {
+    const durationMs = openAsset?.durationMs;
+    if (
+      !openAsset ||
+      typeof durationMs !== "number" ||
+      Number.isNaN(durationMs) ||
+      durationMs <= 0
+    ) {
       return;
     }
 
@@ -865,7 +871,7 @@ export const setupDashMonitoring = (
 
     dispatchEvent("adprogress", {
       position,
-      duration: openAsset.durationMs! / 1e3,
+      duration: durationMs / 1e3,
     });
   };
 

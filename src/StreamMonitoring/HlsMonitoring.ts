@@ -401,6 +401,10 @@ export const setupHlsMonitoring = (
   // on an asset error, because hls.js may retry and the same player carries on.
   let activeAssetPlayer: any;
 
+  // The first candidate that is a positive number, or undefined when none is.
+  const firstPositive = (...candidates: any[]): number | undefined =>
+    candidates.find((candidate) => candidate > 0);
+
   const handleAdProgressTick = () => {
     const player = activeAssetPlayer;
     if (!player) {
@@ -411,14 +415,9 @@ export const setupHlsMonitoring = (
     // The ad's own length. player.duration is already capped by the break's
     // playout limit, which would make a cut ad look complete and move the
     // quartiles onto the cut length; the asset item carries the real figure.
-    const duration =
-      player.assetItem?.duration > 0
-        ? player.assetItem.duration
-        : player.duration > 0
-          ? player.duration
-          : undefined;
+    const duration = firstPositive(player.assetItem?.duration, player.duration);
 
-    if (!(duration > 0) || typeof position !== "number") {
+    if (duration === undefined || typeof position !== "number") {
       return;
     }
 
@@ -453,12 +452,10 @@ export const setupHlsMonitoring = (
     }
     // The ad's own length. breakEvent.duration is already capped by the
     // limit, so it cannot be the comparison.
-    const assetDuration =
-      asset?.duration > 0
-        ? asset.duration
-        : breakEvent?.dateRange?.duration > 0
-          ? breakEvent.dateRange.duration
-          : undefined;
+    const assetDuration = firstPositive(
+      asset?.duration,
+      breakEvent?.dateRange?.duration,
+    );
     const assetPlayout = playoutLimit - (asset?.startOffset ?? 0);
     if (assetDuration !== undefined && assetPlayout < assetDuration) {
       dispatchEvent("adplayoutlimit", { view_ad_asset_id: asset?.identifier });

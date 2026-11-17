@@ -164,6 +164,18 @@ const adBreakHardTimeout = (declaredMs: any): number =>
 // the impression, adpause, stall detection - but they are not sent and not
 // counted. After adbreakend they are rows again: that play and playing are the
 // content resuming.
+// Playback moved on, so the next waiting is a new wait, not a repeat
+const WAITING_RESET_EVENTS = new Set(["playing", "pause", "seeking", "ended"]);
+
+// Events whose payload is not merged into view data. adprogress carries a raw
+// position and duration for the quartile check; neither is a view field.
+const NOT_VIEW_DATA_EVENTS = new Set([
+  "videoChange",
+  "programChange",
+  "adprogress",
+  "adplayoutlimit",
+]);
+
 const HIDDEN_IN_AD_BREAK = new Set([
   "play",
   "playing",
@@ -426,42 +438,48 @@ function nucleusState(
     this.adBreakActive === true &&
     this.adBreakClosing !== true;
 
-  this.dispatch = (name: string, eventData: ActionableDataTypes) => {
-    if (isAdEventName(name)) {
-      eventData = sanitizeAdPayload(eventData);
+  // After an hour with no event, the next one opens a new view.
+  const rolloverInactiveView = (currentTime: number) => {
+    const idleFor = this.lastCheckedEventTime
+      ? currentTime - this.lastCheckedEventTime
+      : 0;
+    if (idleFor <= 36e5) {
+      return;
     }
 
-    const currentTime = Date.now();
-
-    if (
-      this.lastCheckedEventTime &&
-      currentTime - this.lastCheckedEventTime > 36e5
-    ) {
-      if (actionableData?.debug) {
-        console.warn(
-          "After an hour of no user activity, a new view is generated upon the occurrence of an event.",
-        );
-      }
-
-      const configViewData = {
-        viewer_timestamp: this.fp.utilityMethods.now(),
-      };
-      Object.assign(this.data, configViewData);
-      eventEmitter.emit("configureView", configViewData);
-      this.lastCheckedEventTime = currentTime;
+    if (actionableData?.debug) {
+      console.warn(
+        "After an hour of no user activity, a new view is generated upon the occurrence of an event.",
+      );
     }
 
+    const configViewData = {
+      viewer_timestamp: this.fp.utilityMethods.now(),
+    };
+    Object.assign(this.data, configViewData);
+    eventEmitter.emit("configureView", configViewData);
+    this.lastCheckedEventTime = currentTime;
+  };
+
+  // Events dropped whole - no row, no counter, no listener - because they
+  // repeat one already handled. Each check also records the state that makes
+  // the next occurrence a repeat, so this must run exactly once per dispatch.
+  const isRepeatEvent = (
+    name: string,
+    eventData: ActionableDataTypes,
+  ): boolean => {
     // One loadstart per view. The browser raises it every time the element is
     // given a new source, and hls.js plays interstitials by swapping the
     // element between the content and each ad, so a view with four ads raised
     // eight. Nothing reads the later ones; they only read as the video
     // reloading and inflate view_event_count. Checked after the inactivity
-    // rollover above, so the first loadstart of the new view is kept.
+    // rollover, so the first loadstart of the new view is kept.
     if (name === "loadstart") {
       if (this.loadstartSent) {
-        return;
+        return true;
       }
       this.loadstartSent = true;
+      return false;
     }
 
     // A skipped ad still ends. hls.js has no skip event: skip() raises the
@@ -476,8 +494,9 @@ function nucleusState(
         "break";
       if (endedAssetId === this.adSkippedAssetId) {
         this.adSkippedAssetId = undefined;
-        return;
+        return true;
       }
+      return false;
     }
 
     // One waiting per wait. The browser can raise it more than once before
@@ -488,27 +507,34 @@ function nucleusState(
     // not a row and does not arm this.
     if (name === "waiting" && !hiddenByAdBreak(name)) {
       if (this.waitingReported) {
-        return;
+        return true;
       }
       this.waitingReported = true;
-    } else if (
-      name === "playing" ||
-      name === "pause" ||
-      name === "seeking" ||
-      name === "ended"
-    ) {
+    } else if (WAITING_RESET_EVENTS.has(name)) {
       this.waitingReported = false;
     }
+    return false;
+  };
 
-    if (name === "play") {
-      if (this.data.view_start === void 0) {
-        const viewBeginData = {
-          view_start: this.fp.utilityMethods.now(),
-        };
-        Object.assign(this.data, viewBeginData);
-        eventEmitter.emit("viewBegin", viewBeginData);
-        this.lastCheckedEventTime = currentTime;
-      }
+  this.dispatch = (name: string, eventData: ActionableDataTypes) => {
+    if (isAdEventName(name)) {
+      eventData = sanitizeAdPayload(eventData);
+    }
+
+    const currentTime = Date.now();
+    rolloverInactiveView(currentTime);
+
+    if (isRepeatEvent(name, eventData)) {
+      return;
+    }
+
+    if (name === "play" && this.data.view_start === void 0) {
+      const viewBeginData = {
+        view_start: this.fp.utilityMethods.now(),
+      };
+      Object.assign(this.data, viewBeginData);
+      eventEmitter.emit("viewBegin", viewBeginData);
+      this.lastCheckedEventTime = currentTime;
     }
 
     if (mapEvents.has(name)) {
@@ -525,14 +551,7 @@ function nucleusState(
       ...eventData,
     };
 
-    // adprogress carries a raw position and duration for the quartile check;
-    // neither is a view field, so it is not merged into view data.
-    if (
-      name !== "videoChange" &&
-      name !== "programChange" &&
-      name !== "adprogress" &&
-      name !== "adplayoutlimit"
-    ) {
+    if (!NOT_VIEW_DATA_EVENTS.has(name)) {
       Object.assign(this.data, eventPayload);
     }
     eventEmitter.emit(name, eventPayload);
@@ -715,19 +734,10 @@ function nucleusState(
   // `viewEnded` is settlement on viewCompleted rather than adbreakend: the
   // open attempts were abandoned (or cancelled by a source change) and the
   // reason goes on that row instead.
-  const settleAdBreak = (viewEnded = false) => {
-    // Ads that errored and never went on to render. Anything that recovered has
-    // already been removed, so a break whose ads all stalled and then played is
-    // not reported as having failed.
-    const failedCount = this.adFailedAssets?.size ?? 0;
-
-    // Attempts with neither a terminal row nor a failure: the break closed on
-    // them. Which bucket depends only on how it closed.
+  // Attempts with neither a terminal row nor a failure: the break closed on
+  // them.
+  const countOpenAttempts = (attempted: Set<string>): number => {
     let openCount = 0;
-    const attempted = new Set<string>([
-      ...(this.adStartedAssets ?? []),
-      ...(this.adErrorAttemptAssets ?? []),
-    ]);
     attempted.forEach((assetKey) => {
       if (
         !this.adTerminalAssets?.has(assetKey) &&
@@ -736,62 +746,105 @@ function nucleusState(
         openCount++;
       }
     });
+    return openCount;
+  };
 
-    let openOutcome: string | undefined;
-    if (openCount > 0) {
-      if (viewEnded) {
-        openOutcome = this.viewEndingForSourceChange ? "canceled" : "abandoned";
-      } else if (this.adBreakCloseReason === "timed_out") {
-        openOutcome = "timed_out";
-      } else if (this.adSeekSinceProgress) {
-        openOutcome = "canceled";
-      } else {
-        openOutcome = "unknown";
-      }
-      metricUpdation(this.data, `view_ad_${openOutcome}_count`, openCount);
-    }
-
-    // Why the break closed. Not whether its ads succeeded: a break that ran
-    // its schedule with one failed ad is "completed" with break_error_count 1.
-    const breakId = this.data.view_ad_break_id;
-    const responseCount =
-      breakId !== undefined ? this.adResponseCounts?.get(breakId) : undefined;
-    let reason: string;
+  // Which bucket the open attempts land in depends only on how the break
+  // closed.
+  const openAttemptOutcome = (viewEnded: boolean): string => {
     if (viewEnded) {
-      reason = this.viewEndingForSourceChange ? "canceled" : "view_ended";
-    } else if (this.adBreakCloseReason !== undefined) {
-      reason = this.adBreakCloseReason;
-    } else if (
+      return this.viewEndingForSourceChange ? "canceled" : "abandoned";
+    }
+    if (this.adBreakCloseReason === "timed_out") {
+      return "timed_out";
+    }
+    if (this.adSeekSinceProgress) {
+      return "canceled";
+    }
+    return "unknown";
+  };
+
+  // Why the break closed. Not whether its ads succeeded: a break that ran
+  // its schedule with one failed ad is "completed" with break_error_count 1.
+  const breakEndReason = (
+    viewEnded: boolean,
+    failedCount: number,
+    attemptedCount: number,
+    responseCount: number | undefined,
+    openOutcome: string | undefined,
+  ): string => {
+    if (viewEnded) {
+      return this.viewEndingForSourceChange ? "canceled" : "view_ended";
+    }
+    if (this.adBreakCloseReason !== undefined) {
+      return this.adBreakCloseReason;
+    }
+    if (
       failedCount > 0 &&
       !this.adBreakHadImpression &&
       (this.adTerminalAssets?.size ?? 0) === 0
     ) {
       // Nothing in the break ever reached the screen or an end: the break
       // could not run (an asset list that never loaded, a lone ad that 404s)
-      reason = "failed";
-    } else if (attempted.size === 0 && responseCount === 0) {
-      reason = "no_fill";
-    } else if (openOutcome === "canceled") {
-      reason = "canceled";
-    } else {
-      reason = "completed";
+      return "failed";
     }
-    this.data.view_ad_break_end_reason = reason;
+    if (attemptedCount === 0 && responseCount === 0) {
+      return "no_fill";
+    }
+    if (openOutcome === "canceled") {
+      return "canceled";
+    }
+    return "completed";
+  };
+
+  // Per attempt, not per break: a failed ad that never put a frame on screen
+  // is a startup failure even when another ad in the same pod played. The
+  // viewer sat in front of a dead pause for that one.
+  const countStartupFailures = (): number => {
+    let startupFailures = 0;
+    this.adFailedAssets?.forEach((assetKey: string) => {
+      if (!this.adRenderedAssets?.has(assetKey)) {
+        startupFailures++;
+      }
+    });
+    return startupFailures;
+  };
+
+  const settleAdBreak = (viewEnded = false) => {
+    // Ads that errored and never went on to render. Anything that recovered has
+    // already been removed, so a break whose ads all stalled and then played is
+    // not reported as having failed.
+    const failedCount = this.adFailedAssets?.size ?? 0;
+
+    const attempted = new Set<string>([
+      ...(this.adStartedAssets ?? []),
+      ...(this.adErrorAttemptAssets ?? []),
+    ]);
+    const openCount = countOpenAttempts(attempted);
+
+    let openOutcome: string | undefined;
+    if (openCount > 0) {
+      openOutcome = openAttemptOutcome(viewEnded);
+      metricUpdation(this.data, `view_ad_${openOutcome}_count`, openCount);
+    }
+
+    const breakId = this.data.view_ad_break_id;
+    const responseCount =
+      breakId !== undefined ? this.adResponseCounts?.get(breakId) : undefined;
+    this.data.view_ad_break_end_reason = breakEndReason(
+      viewEnded,
+      failedCount,
+      attempted.size,
+      responseCount,
+      openOutcome,
+    );
 
     if (failedCount > 0) {
       metricUpdation(this.data, "view_ad_error_count", failedCount);
       // Counted once however many assets inside it failed
       metricUpdation(this.data, "view_ad_break_error_count", 1);
 
-      // Per attempt, not per break: a failed ad that never put a frame on
-      // screen is a startup failure even when another ad in the same pod
-      // played. The viewer sat in front of a dead pause for that one.
-      let startupFailures = 0;
-      this.adFailedAssets?.forEach((assetKey: string) => {
-        if (!this.adRenderedAssets?.has(assetKey)) {
-          startupFailures++;
-        }
-      });
+      const startupFailures = countStartupFailures();
       if (startupFailures > 0) {
         metricUpdation(
           this.data,
@@ -1233,7 +1286,8 @@ function nucleusState(
       typeof position !== "number" ||
       typeof duration !== "number" ||
       !Number.isFinite(position) ||
-      !(duration > 0)
+      !Number.isFinite(duration) ||
+      duration <= 0
     ) {
       return;
     }
