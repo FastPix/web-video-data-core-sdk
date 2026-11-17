@@ -24,7 +24,7 @@ stages:
     pool:
       vmImage: $(vmImageName)
     steps:
-    - task: SonarCloudPrepare@1
+    - task: SonarCloudPrepare@3
       displayName: 'Prepare SonarQube Analysis'
       inputs:
         SonarCloud: 'sdk_sonar'  # Your SonarQube service connection
@@ -39,10 +39,10 @@ stages:
 
 
     # Run the SonarQube analysis after the build step
-    - task: SonarCloudAnalyze@1
+    - task: SonarCloudAnalyze@3
       displayName: 'Run SonarQube Code Analysis'
       
-    - task: SonarCloudPublish@1
+    - task: SonarCloudPublish@3
       displayName: 'Publish SonarQube Quality Gate Results'
       inputs:
         pollingTimeoutSec: '300'
