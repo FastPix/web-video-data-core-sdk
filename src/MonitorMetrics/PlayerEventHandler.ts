@@ -40,6 +40,33 @@ interface CookieDataTypes {
   snepti?: number;
 }
 
+// Wire names for the rows whose internal name is not camelCase. Internal names
+// stay as they are: "loadstart" mirrors the element event, and the ad names are
+// what the wrappers dispatch. The translation happens once, here, on the way
+// out, so nothing upstream and no test needs to know about it.
+const BEACON_EVENT_NAMES: Record<string, string> = {
+  loadstart: "loadStart",
+  adrequest: "adRequest",
+  adresponse: "adResponse",
+  adbreakstart: "adBreakStart",
+  adplay: "adPlay",
+  adplaying: "adPlaying",
+  adpause: "adPause",
+  adfirstquartile: "adFirstQuartile",
+  admidpoint: "adMidpoint",
+  adthirdquartile: "adThirdQuartile",
+  adended: "adEnded",
+  adskipped: "adSkipped",
+  aderror: "adError",
+  adbreakend: "adBreakEnd",
+  adbuffering: "adBuffering",
+  adbuffered: "adBuffered",
+  adclick: "adClick",
+};
+
+const toBeaconEventName = (event: string): string =>
+  BEACON_EVENT_NAMES[event] ?? event;
+
 const keyParams = [
   "workspace_id",
   "view_id",
@@ -230,7 +257,7 @@ export class PlaybackEventHandler {
       cookieSessionData,
       this.userData,
       {
-        event_name: event,
+        event_name: toBeaconEventName(event),
         workspace_id: this.tokenId,
       },
     );

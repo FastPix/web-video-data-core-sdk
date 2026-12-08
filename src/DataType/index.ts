@@ -223,6 +223,8 @@ interface EventsInterface {
   // unknown + attempts still open.
   view_ad_skip_count?: number;
   view_ad_canceled_count?: number;
+  // Clicks on the ad creative, once per attempt (IMA wrappers only)
+  view_ad_click_count?: number;
   view_ad_abandoned_count?: number;
   view_ad_timed_out_count?: number;
   view_ad_unknown_count?: number;
@@ -233,6 +235,13 @@ interface EventsInterface {
   view_preroll_played?: boolean;
   view_preroll_request_time?: number;
   view_preroll_load_time?: number;
+  // Ms from adplay (ad selected) to that ad's first frame, on its adplaying
+  // row. Per ad, cleared with the other asset keys.
+  view_ad_startup_time?: number;
+  view_content_startup_time?: number;
+  // Ms from adbreakstart, or the viewer's play if later, to the first ad
+  // frame in the break. Per break, any position; absent if no ad rendered.
+  view_ad_break_wait_time?: number;
   view_preroll_request_count?: number;
   // Snapshotted at the first preroll break so later midrolls do not overwrite
   view_preroll_asset_hostname?: string;
@@ -423,7 +432,7 @@ interface EventMetaData extends Partial<EventsInterface>, UserCustomDataType {
     video_source_url: any;
     video_source_domain: string | undefined;
     video_source_hostname: string | undefined;
-    video_source_duration: number;
+    video_source_duration: number | undefined;
     video_source_buffer_length: number | undefined;
     video_poster_url: any;
     player_language_code: any;
@@ -437,6 +446,10 @@ interface EventMetaData extends Partial<EventsInterface>, UserCustomDataType {
   // The element's own position in milliseconds, ad or content. Optional: when
   // absent, stall detection falls back to the content playhead.
   fetchMediaTime?: () => number;
+  // Whether the element is between a seek's start and its end. Optional: a
+  // click on the seek bar moves currentTime before the seeking event, and the
+  // rows in between need the position the viewer left.
+  fetchSeeking?: () => boolean;
   // Whether the engine still has an ad break open. Optional: the idle
   // watchdog defers to it when present, and closes on its own when absent.
   fetchAdBreakOpen?: () => boolean | undefined;
@@ -457,6 +470,7 @@ interface ActionableDataTypes {
   actionableData?: any;
   fetchPlayheadTime?: () => any;
   fetchMediaTime?: () => any;
+  fetchSeeking?: () => boolean;
   fetchAdBreakOpen?: () => boolean | undefined;
   fetchStateData?: () => any;
   automaticErrorTracking?: boolean;

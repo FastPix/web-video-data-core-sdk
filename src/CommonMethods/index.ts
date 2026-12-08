@@ -22,14 +22,15 @@ const getHostAndDomainName = (endpoint: string): [string, string] => {
   return ["localhost", "localhost"];
 };
 
-// Return Hostname
+// Return Hostname. A URL with no host (data:, blob:) gives none rather than
+// an empty string, so the field is left off the row.
 const getHostName = (obj: string): string | undefined => {
-  return getHostAndDomainName(obj)[0];
+  return getHostAndDomainName(obj)[0] || undefined;
 };
 
 // Return Domain Name
 const getDomainName = (obj: string): string | undefined => {
-  return getHostAndDomainName(obj)[1];
+  return getHostAndDomainName(obj)[1] || undefined;
 };
 
 // Get or generate unique element ID

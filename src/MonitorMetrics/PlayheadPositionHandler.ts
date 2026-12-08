@@ -8,6 +8,7 @@ type Emitter = {
 type TimerData = {
   view_max_playhead_position?: number;
   player_playhead_time?: number;
+  video_source_duration?: number;
   viewer_timestamp?: number;
 };
 
@@ -39,13 +40,19 @@ export class PlayheadPositionHandler {
   }
 
   handleMaxPosition() {
+    let position = this.timer.data.player_playhead_time!;
+    // The last segment's media can run a few frames past the duration the
+    // playlist declares, and the element's clock follows the media: QA view
+    // 78a74429 reported 100,192 against a 100,083 duration. The furthest point
+    // reached cannot be past the end of the video.
+    const duration = Number(this.timer.data.video_source_duration);
+    if (Number.isFinite(duration) && duration > 0 && position > duration) {
+      position = duration;
+    }
     this.timer.data.view_max_playhead_position =
       this.timer.data.view_max_playhead_position === undefined
-        ? this.timer.data.player_playhead_time
-        : Math.max(
-            this.timer.data.view_max_playhead_position,
-            this.timer.data.player_playhead_time!,
-          );
+        ? position
+        : Math.max(this.timer.data.view_max_playhead_position, position);
   }
 
   handleCurrentPosition(playheadTimer: { player_playhead_time?: number }) {

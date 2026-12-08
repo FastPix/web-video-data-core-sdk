@@ -226,6 +226,7 @@ const eventKeyMappings: { [key: string]: string } = {
   viewed: "vw",
   watch: "wa",
   waiting: "wg",
+  wait: "wi",
   wrapper: "wr",
   width: "wt",
   workspace: "ws",

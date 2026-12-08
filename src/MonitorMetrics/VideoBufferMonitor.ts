@@ -17,7 +17,14 @@ interface Params {
   disablePlayheadRebufferTracking: boolean;
   allowRebufferTracking?: boolean;
   adBreakActive?: boolean;
+  adBreakClosing?: boolean;
+  // The ad on screen has rendered a frame, and is paused. Together they say
+  // whether a stuck playhead inside a break is a stall or just an ad that has
+  // not started (or resumed) yet.
+  adAssetRendered?: boolean;
+  adAssetPaused?: boolean;
   fetchMediaTime?: () => number | undefined;
+  fetchSeeking?: () => boolean;
   data: BufferData;
   userConfigData?: {
     actionableData?: {
@@ -28,6 +35,7 @@ interface Params {
   filterData: (event: string) => void;
   gripper?: {
     videoDragged: boolean;
+    engineSeekOpen?: boolean;
   };
   playheadProgressing: boolean;
 }
@@ -67,21 +75,29 @@ class BufferProcessor {
       this.processBufferMetrics(data),
     );
     this.emitter.on("buffering", (data: ViewerData) =>
-      this.handleBufferingStart(data),
+      this.handleBufferingStart(data, false),
     );
     this.emitter.on("buffered", (data: ViewerData) =>
+      this.handleBufferingEnd(data),
+    );
+    // The same detector, named by nucleusState for the ad when the stall began
+    // inside a break. Its end arrives as adbuffered even after the break closed.
+    this.emitter.on("adbuffering", (data: ViewerData) =>
+      this.handleBufferingStart(data, true),
+    );
+    this.emitter.on("adbuffered", (data: ViewerData) =>
       this.handleBufferingEnd(data),
     );
     this.emitter.on("configureView", () => this.resetTimer());
   }
 
-  handleBufferingStart(data: ViewerData) {
+  handleBufferingStart(data: ViewerData, isAd: boolean) {
     // An ad stalling is not the content stalling. hls.js plays interstitials
-    // through the same media element, so a buffering event raised during a
-    // break describes the ad. It is credited to the ad rebuffer bucket
-    // instead, so ad delivery quality shows up on its own field and content
-    // rebuffer frequency and percentage stay clean.
-    if (this.params.adBreakActive) {
+    // through the same media element, so a stall raised during a break
+    // describes the ad; nucleusState names it adbuffering. It is credited to
+    // the ad rebuffer bucket instead, so ad delivery quality shows up on its
+    // own field and content rebuffer frequency and percentage stay clean.
+    if (isAd) {
       if (!this.startTimerAd) {
         this.params.data.view_ad_rebuffer_count =
           (this.params.data.view_ad_rebuffer_count ?? 0) + 1;
@@ -191,9 +207,26 @@ class BufferMonitor {
     this.emitter.on("pulseEnd", (data: ViewerData) =>
       this.handleBufferingEnd(data),
     );
-    this.emitter.on("seeking", (data: ViewerData) =>
-      this.handleBufferingEnd(data),
-    );
+    this.emitter.on("seeking", (data: ViewerData) => {
+      // The player putting the content back after a break, while the content
+      // is already stalled: the same wait goes on. The seek tracker has run
+      // first and flagged it. A viewer's seek ends the stall as before.
+      if (this.isWaiting && this.waiter.gripper?.engineSeekOpen === true) {
+        return;
+      }
+      if (this.isWaiting) {
+        // A seek of the viewer's ends the stall where the stall was. The
+        // element already reads the seek's destination by now.
+        const stallPosition = this.lastPlayheadTime ?? undefined;
+        this.endBuffering(data, stallPosition);
+        this.clearBufferingState();
+        return;
+      }
+      // Not stalled: start measuring again from the new position. Comparing
+      // the playhead across a seek with the wall clock made the jump look
+      // like slow playback and reported a stall that never happened.
+      this.clearBufferingState();
+    });
     this.emitter.on("viewCompleted", (data: ViewerData) =>
       this.handleBufferingEnd(data),
     );
@@ -210,6 +243,33 @@ class BufferMonitor {
       return;
     }
 
+    // Mid-seek the clock jumps to the destination without playing anything.
+    // During a stall that is not the stall ending: follow the new position.
+    if (this.isWaiting && this.waiter.fetchSeeking?.() === true) {
+      this.lastPlayheadTime = this.progressPosition();
+      this.lastCheckedTime = data.viewer_timestamp;
+      return;
+    }
+
+    // A jump playback cannot explain - backwards, or further than the time
+    // since the last check allows - is the content being moved, not played:
+    // the player putting it back after a break (QA: 0:20 to 0:21, 0:40 to
+    // 0:43), with a seek that finished between two checks. A stall carries on
+    // through it; it was reported as one stall ending and another starting.
+    // Not stalled, measuring simply starts again from the new position.
+    const position = this.progressPosition();
+    const moved = position - (this.lastPlayheadTime ?? position);
+    const sinceCheck = data.viewer_timestamp - this.lastCheckedTime;
+    if (moved !== 0 && (moved < 0 || moved > 2 * sinceCheck + 250)) {
+      if (this.isWaiting) {
+        this.lastPlayheadTime = position;
+        this.lastCheckedTime = data.viewer_timestamp;
+      } else {
+        this.startBuffering(data.viewer_timestamp);
+      }
+      return;
+    }
+
     if (this.isPlayheadStuck()) {
       const elapsed = data.viewer_timestamp - (this.lastUpdatedTime ?? 0);
       if (elapsed >= 1000 && !this.isWaiting) {
@@ -223,7 +283,23 @@ class BufferMonitor {
 
   shouldResetBuffering(): boolean {
     return (
-      !!this.waiter.gripper?.videoDragged || !this.waiter.playheadProgressing
+      !!this.waiter.gripper?.videoDragged ||
+      !this.waiter.playheadProgressing ||
+      this.adNotYetMoving()
+    );
+  }
+
+  // Inside a break, the wait before the ad's first frame is the ad starting,
+  // not stalling - the same line the content side draws by not arming until
+  // the first playing. hls.js swaps the element to the ad without a pause, so
+  // the content's playing state carries over and the detector would otherwise
+  // call that wait a stall, backdated to the swap. A paused ad, or one whose
+  // resume has not produced a frame yet, is held off for the same reason.
+  adNotYetMoving(): boolean {
+    return (
+      this.waiter.adBreakActive === true &&
+      this.waiter.adBreakClosing !== true &&
+      (!this.waiter.adAssetRendered || this.waiter.adAssetPaused === true)
     );
   }
 
@@ -278,10 +354,13 @@ class BufferMonitor {
     }
   }
 
-  endBuffering(data: ViewerData | undefined) {
+  endBuffering(data: ViewerData | undefined, stallPosition?: number) {
     this.isWaiting = false;
     this.waiter.dispatch("buffered", {
       viewer_timestamp: data?.viewer_timestamp,
+      ...(typeof stallPosition === "number"
+        ? { stall_position: stallPosition }
+        : {}),
     });
   }
 
@@ -300,14 +379,17 @@ class BufferMonitor {
       this.progressPosition() - (this.lastPlayheadTime ?? 0);
     const viewerTimeDifference =
       (data?.viewer_timestamp ?? 0) - (this.lastUpdatedTime ?? 0);
+    const startedAt = this.lastUpdatedTime ?? 0;
+    // Cleared before dispatching: the buffering below restarts the pulse, whose
+    // first tick re-enters handleBufferingEnd, which must find nothing to
+    // recalibrate or it reports the same stretch again, without end.
+    this.lastCheckedTime = null;
     this.waiter.dispatch("buffering", {
-      viewer_timestamp: this.lastUpdatedTime,
+      viewer_timestamp: startedAt,
     });
     this.waiter.dispatch("buffered", {
-      viewer_timestamp:
-        (this.lastUpdatedTime ?? 0) + viewerTimeDifference - playheadDifference,
+      viewer_timestamp: startedAt + viewerTimeDifference - playheadDifference,
     });
-    this.lastCheckedTime = null;
   }
 
   clearBufferingState() {

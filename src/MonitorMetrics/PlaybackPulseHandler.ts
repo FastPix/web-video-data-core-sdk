@@ -3,6 +3,7 @@ interface Pulse {
     postMessage: (message: { command: string }) => void;
   };
   playheadProgressing: boolean;
+  contentResumePending?: boolean;
   data?: {
     player_is_paused: boolean;
   };
@@ -27,10 +28,15 @@ export class PlaybackPulseHandler {
 
   callPulseInterval() {
     if (!this.pulseIntervalId) {
-      this.pulse.dispatch("pulseStart");
+      // The interval is registered before the first synchronous pulseStart.
+      // That first pulse can itself dispatch buffering, which lands back here;
+      // with the id still unset it re-entered and recursed until the stack
+      // overflowed (seen as hundreds of buffering rows after a seek while the
+      // pulse was stopped).
       this.pulseIntervalId = setInterval(() => {
         this.pulse.dispatch("pulseStart");
       }, 25);
+      this.pulse.dispatch("pulseStart");
     }
   }
 
@@ -45,6 +51,12 @@ export class PlaybackPulseHandler {
   }
 
   handlePlay = () => {
+    // The content resuming after a break. The viewer means it to play, so a
+    // stuck playhead from here is a stall, as it is after the content's own
+    // playing.
+    if (this.pulse.contentResumePending === true) {
+      this.pulse.playheadProgressing = true;
+    }
     this.callPulseInterval();
   };
 
