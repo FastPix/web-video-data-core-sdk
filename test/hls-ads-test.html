@@ -1,0 +1,829 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ad events  — hls.js</title>
+    <style>
+      :root { --fg:#111; --mut:#6b6b6b; --line:#e3e3e3; --soft:#f5f5f5; --accent:#111; --ad:#0a7d4f; --warn:#b00020; }
+      * { box-sizing: border-box; }
+      body { font-family: system-ui, -apple-system, sans-serif; margin: 0; color: var(--fg); background: #fff; font-size: 14px; line-height: 1.4; }
+      header { padding: 1rem 1.25rem .5rem; }
+      header h1 { font-size: 1.15rem; margin: 0; }
+      header p { margin: .2rem 0 0; color: var(--mut); }
+      main { display: grid; grid-template-columns: 560px minmax(0, 1fr); gap: 1.25rem; padding: 0 1.25rem 1.25rem; }
+      @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+      section.step { margin-bottom: 1.1rem; }
+      .step h2 { font-size: .8rem; letter-spacing: .04em; text-transform: uppercase; color: var(--mut); margin: 0 0 .4rem; }
+      select, input[type=text], input[type=number] { font: inherit; padding: .4rem .5rem; border: 1px solid #cfcfcf; border-radius: 6px; background: #fff; }
+      select { width: 100%; }
+      input[type=text] { width: 100%; }
+      input[type=number] { width: 4.5rem; }
+      button { font: inherit; padding: .45rem .9rem; border: 1px solid #cfcfcf; border-radius: 6px; background: #fff; cursor: pointer; }
+      button:hover { background: var(--soft); }
+      button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+      button:disabled { opacity: .4; cursor: default; }
+      .bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+      .card { border: 1px solid var(--line); border-radius: 8px; padding: .75rem .9rem; }
+      .card h3 { font-size: .8rem; margin: 0 0 .3rem; color: var(--mut); font-weight: 600; }
+      .card pre { margin: 0; white-space: pre-wrap; font: 12px/1.45 ui-monospace, Menlo, monospace; }
+      .card .ad { color: var(--ad); font-weight: 600; }
+      /* Size comes from the width/height attributes on the tag, so the SDK's player_width / player_height are predictable */
+      video { max-width: 100%; background: #000; border-radius: 8px; display: block; }
+      .controls { margin-top: .6rem; }
+      [hidden] { display: none !important; }
+      .stage { position: relative; display: inline-block; max-width: 100%; }
+      #pmsg { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; text-align: center; padding: 1.5rem; color: #fff; background: rgba(0,0,0,.82); border-radius: 8px; font: 14px/1.5 system-ui, sans-serif; z-index: 5; }
+      #pmsg.on { display: flex; }
+      #pmsg b { display: block; font-size: 16px; margin-bottom: .35rem; }
+      #pmsg span { color: #ccc; }
+      #ad-overlay { display: none; position: absolute; left: 0; right: 0; bottom: 0; padding: .6rem .8rem .7rem; color: #fff; background: linear-gradient(transparent, rgba(0,0,0,.75)); border-radius: 0 0 8px 8px; font: 13px system-ui, sans-serif; }
+      #ad-overlay.on { display: block; }
+      /* The player's own controls, drawn over the video in place of the browser's,
+         so the seek bar can carry a mark per break not played yet (Hotstar style) */
+      #pc { position: absolute; left: 0; right: 0; bottom: 0; padding: 22px 14px 8px; color: #fff; background: linear-gradient(transparent, rgba(0,0,0,.72)); border-radius: 0 0 8px 8px; opacity: 0; transition: opacity .2s; user-select: none; }
+      .stage:hover #pc, .stage.paused #pc, .stage.touched #pc { opacity: 1; }
+      .stage.in-ad #pc, .stage.no-player #pc { display: none; }
+      #cbar { position: relative; height: 5px; background: rgba(255,255,255,.35); border-radius: 3px; cursor: pointer; touch-action: none; transition: height .1s; }
+      #cbar:hover { height: 7px; }
+      #cbar::before { content: ""; position: absolute; left: 0; right: 0; top: -9px; bottom: -9px; }
+      #cbar-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #fff; border-radius: 3px; pointer-events: none; }
+      .cbar-mark { position: absolute; top: -1px; bottom: -1px; width: 4px; margin-left: -2px; background: #f5b800; border-radius: 2px; pointer-events: none; }
+      .pc-row { display: flex; align-items: center; gap: 12px; margin-top: 8px; font: 14px system-ui, sans-serif; }
+      .pc-row button { background: none; border: 0; padding: 2px; color: #fff; cursor: pointer; line-height: 0; }
+      .pc-row svg { width: 22px; height: 22px; fill: currentColor; }
+      #cbar-pos { font-variant-numeric: tabular-nums; }
+      .pc-sp { flex: 1; }
+      .stage:fullscreen { display: flex; align-items: center; justify-content: center; background: #000; }
+      .stage:fullscreen video { width: 100%; height: 100%; max-width: none; border-radius: 0; }
+            .ad-tag { background: #f5c518; color: #111; font-weight: 700; font-size: 11px; padding: .05rem .4rem; border-radius: 3px; letter-spacing: .04em; }
+      #ad-time { font-variant-numeric: tabular-nums; }
+      .ad-progress { height: 4px; background: rgba(255,255,255,.3); border-radius: 2px; overflow: hidden; margin-bottom: .5rem; }
+      #ad-progress-fill { height: 100%; width: 0; background: #f5c518; }
+      .ad-row { display: flex; align-items: center; gap: 12px; font: 14px system-ui, sans-serif; }
+      .ad-row #ad-play { background: none; border: 0; padding: 2px; color: #fff; cursor: pointer; line-height: 0; }
+      .ad-row #ad-play svg { width: 22px; height: 22px; fill: currentColor; }
+      #skip-ad { display: none; margin-left: auto; background: rgba(0,0,0,.6); color: #fff; border: 1px solid rgba(255,255,255,.7); padding: .35rem .9rem; border-radius: 4px; font-weight: 600; }
+      #skip-ad:disabled { opacity: .8; cursor: default; }
+      #click-ad { display: none; }
+      .seekbtn { display: none; }
+      .logbar { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; margin-bottom: .4rem; }
+      .logbar label { display: inline-flex; gap: .3rem; align-items: center; color: var(--mut); }
+      #log { height: 55vh; min-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; font: 12px/1.45 ui-monospace, Menlo, monospace; }
+      #log table { border-collapse: collapse; width: 100%; }
+      #log th { position: sticky; top: 0; background: #fafafa; text-align: left; padding: .35rem .6rem; font-weight: 600; border-bottom: 1px solid var(--line); }
+      #log td { padding: .25rem .6rem; border-bottom: 1px solid #f0f0f0; vertical-align: top; white-space: pre-wrap; word-break: break-word; }
+      #log td.t { color: var(--mut); white-space: nowrap; }
+      #log td.d { color: var(--mut); }
+      tr.evt td.n { font-weight: 600; }
+      tr.evt.ad td.n { color: var(--ad); font-weight: 700; }
+      .empty { padding: 2rem; color: var(--mut); text-align: center; }
+      #manifest { margin: 0; max-height: 45vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: .6rem .8rem; font: 12px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; background: #fafafa; }
+      #manifest .tag { font-weight: 600; }
+      #manifest .json { color: var(--mut); }
+      details.custom { margin-top: .5rem; }
+      details.custom summary { cursor: pointer; color: var(--mut); }
+      .brk { border: 1px solid var(--line); border-radius: 8px; padding: .6rem .75rem; margin-top: .5rem; }
+      .brk .bar + .bar { margin-top: .4rem; }
+      .brk .small { font-size: 12px; color: var(--mut); }
+      .brk input.bad { border-color: #d33; outline-color: #d33; }
+      .brk-err { color: #c22; font-size: 12px; margin-top: .3rem; }
+      .brk select.inline { width: auto; }
+      .brk .adsel { display: grid; grid-template-columns: 1fr auto; gap: .4rem; margin-top: .3rem; }
+      .muted { color: var(--mut); }
+      code { background: var(--soft); padding: 0 .2rem; border-radius: 3px; }
+          </style>
+  </head>
+  <body>
+    <header>
+      <h1>Ad events — hls.js + FastPix Data</h1>
+      <p>Paste your stream, schedule the ads, press Load &amp; play. The rows the SDK sends appear on the right (and in the console as <code>[fp-qa]</code>).</p>
+    </header>
+
+    <main>
+      <div>
+        <section class="step">
+          <h2>1 · Your stream</h2>
+          <input id="content-url" type="text" inputmode="url" style="width:100%" placeholder="Paste your stream URL, e.g. https://stream.fastpix.com/…/playlist.m3u8" />
+        </section>
+
+        <section class="step">
+          <h2>2 · Schedule ads</h2>
+          <div id="breaks"></div>
+          <div class="bar" style="margin-top:.5rem"><button id="btn-add">+ Add a break</button></div>
+        </section>
+
+        <section class="step">
+          <h2>3 · Play</h2>
+          <div class="stage">
+            <video id="video-player" height="400" width="500"></video>
+            <div id="pmsg"><div><b id="pmsg-title"></b><span id="pmsg-text"></span></div></div>
+            <div id="ad-overlay">
+              <div class="ad-progress"><div id="ad-progress-fill"></div></div>
+              <div class="ad-row">
+                <button id="ad-play" title="Play / pause"><svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg></button>
+                <span class="ad-tag" id="ad-label">Ad</span>
+                <span id="ad-time">0:00 / 0:00</span>
+                <button id="skip-ad">Skip ad</button>
+              </div>
+            </div>
+            <div id="pc">
+              <div id="cbar" title="Yellow marks: breaks not played yet. A seek past several plays the last one, then continues where you let go."><div id="cbar-fill"></div></div>
+              <div class="pc-row">
+                <button id="pc-play" title="Play / pause"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+                <span id="cbar-pos">0:00 / 0:00</span>
+                <span class="pc-sp"></span>
+                <button id="pc-mute" title="Mute"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05A4.5 4.5 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06A9 9 0 0 0 14 3.23z"/></svg></button>
+                <button id="pc-fs" title="Full screen"><svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg></button>
+              </div>
+            </div>
+          </div>
+          <div class="bar controls">
+            <button id="btn-load" class="primary">Load &amp; play</button>
+            <button id="back10" class="seekbtn" title="Content only">−10 s</button>
+            <button id="fwd10" class="seekbtn" title="Content only">+10 s</button>
+            <!-- Hidden for now. Sends adclick as an IMA wrapper would; hls.js ads are not clickable. -->
+            <button id="click-ad" hidden title="hls.js ads are not clickable; this sends adclick to the SDK the way an IMA wrapper does on CLICK">Click ad</button>
+          </div>
+        </section>
+      </div>
+
+      <div>
+        <div class="logbar">
+          <strong>Event log</strong>
+          <label><input type="checkbox" id="ad-only" /> ad rows only</label>
+          <span style="flex:1"></span>
+          <button id="btn-clear">Clear</button>
+          <button id="btn-copy">Copy JSON</button>
+        </div>
+        <div id="log">
+          <table><thead><tr><th style="width:7rem">time</th><th style="width:11rem">row</th><th>details</th></tr></thead><tbody id="logbody"></tbody></table>
+          <div class="empty" id="log-empty">Nothing yet. Press Load &amp; play. Rows appear when the SDK posts a beacon: at once for viewBegin, adError and viewCompleted, otherwise every 10 s.</div>
+        </div>
+        <!-- Manifest panel hidden from testers; the page still builds it (console: manifestText) -->
+        <div class="logbar" style="margin-top:1rem" hidden>
+          <strong>Manifest</strong>
+          <span class="muted" id="manifest-state" style="font-size:12px"></span>
+          <span style="flex:1"></span>
+          <button id="btn-copy-manifest">Copy</button>
+        </div>
+        <pre id="manifest" hidden></pre>
+      </div>
+    </main>
+
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+    <script src="/dist/index.js"></script>
+    <script>
+      // ------------------------------------------------------------------
+      // Content and creatives (all CORS-enabled)
+      // ------------------------------------------------------------------
+      const APPLE = "https://devstreaming-cdn.apple.com/videos/streaming/examples/interstitial-sample";
+      const CONTENT = {
+        fastpix: "https://stream.fastpix.com/7c8d5087-edf7-462f-a1b3-e2fbd30747fa.m3u8",
+        apple: APPLE + "/Job2dae5735-d6ca-48ca-91be-0ec0bead535c-107702578-hls_bundle_hls240/prog_index.m3u8",
+      };
+      const CREATIVES = [
+        { key: "apple6",  label: "Apple ad, 6 s",         uri: APPLE + "/bipbop_preroll-1/main.m3u8", duration: 6 },
+        { key: "apple10", label: "Apple ad, 10 s",        uri: APPLE + "/bipbop_midroll-1/main.m3u8", duration: 10 },
+        { key: "apple15", label: "Apple ad, 15 s",        uri: APPLE + "/bipbop_midroll-2/main.m3u8", duration: 15 },
+        { key: "custom",  label: "Your ad (.m3u8 URL)…",  uri: "", duration: 15 },
+        // Not in the dropdown; reachable with ?ad=fastpix / ?ad=broken for automated runs
+        { key: "fastpix", label: "FastPix stream, 100 s", uri: CONTENT.fastpix, duration: 100, hidden: true },
+        { key: "broken",  label: "Broken URL (404)",      uri: APPLE + "/does-not-exist/main.m3u8", duration: 10, hidden: true },
+      ];
+      const creative = (key) => CREATIVES.find((c) => c.key === key);
+      // An ad in a break is { key } or, for a pasted stream, { key: "custom", uri, duration }
+      const adOf = (ad) => ad.key === "custom" ? { uri: ad.uri || "", duration: Number(ad.duration) || 15 } : creative(ad.key);
+      const normAds = (ads) => ads.map((a) => (typeof a === "string" ? { key: a } : a));
+      const APPLE_LIST = APPLE + "/ads.json";
+
+      // ------------------------------------------------------------------
+      // Break model: one ad = X-ASSET-URI, more than one = X-ASSET-LIST
+      // ------------------------------------------------------------------
+      let nextId = 1;
+      const mk = (o = {}) => ({ id: "qa-" + nextId++, position: "mid", time: 20, forceList: false, nofill: false, hostedList: "", playoutLimit: "", restrictSkip: false, restrictJump: true, skipAfter: "5", ...o, ads: normAds(o.ads ?? ["apple10"]) });
+
+      const SCENARIOS = [
+        { key: "pre", title: "Preroll", breaks: () => [mk({ position: "pre", ads: ["apple6"] })],
+          do: "Press Load & play. A 6 s ad plays first, then the content. After 5 s a Skip ad button appears on the right.",
+          expect: "viewBegin, play\n*adBreakStart, adPlay, adPlaying, adFirstQuartile, adMidpoint, adThirdQuartile, adEnded, adBreakEnd*\nplaying\n\nNo adRequest/adResponse for a single X-ASSET-URI. No play or seeked row after adBreakEnd.\nattempts 1, impressions 1, completes 1." },
+        { key: "mid", title: "Midroll at 20 s", breaks: () => [mk({ position: "mid", time: 20, ads: ["apple10"] })],
+          do: "Press Load & play and wait until 20 s, or drag the seek bar to 19 s. After 5 s of the ad a Skip ad button appears on the right.",
+          expect: "… playing …\n*adBreakStart (midroll, offset 20000), adPlay, adPlaying, quartiles, adEnded, adBreakEnd*\nplaying (content resumes at 20 s)\n\nNo play, pause or seeked rows around the break." },
+        { key: "post", title: "Postroll", breaks: () => [mk({ position: "post", ads: ["apple6"] })],
+          do: "Press Load & play, then drag the seek bar close to the end of the content.",
+          expect: "… content ends …\n*adBreakStart (postroll), adPlay, adPlaying, quartiles, adEnded, adBreakEnd*\nended, viewCompleted\n\nNo playing after a postroll." },
+        { key: "custom", title: "Custom…", breaks: () => [mk()],
+          do: "Edit the breaks below: position, the ads (+ ad for several), and when the Skip button appears (empty = cannot skip). Use the 100 s FastPix ad for pause, resume and skip tests, the broken URL for adError.",
+          expect: "Compare with section 4 of docs/AD_EVENTS_SPEC.md." },
+      ];
+
+      // ------------------------------------------------------------------
+      // UI: scenario and the custom editor
+      // ------------------------------------------------------------------
+      let breaks = [];
+      // The ad's length, read from its playlist, for DURATION on the tag and in the asset list
+      async function measureAdDuration(uri) {
+        try {
+          let url = uri, text = await (await fetch(url)).text();
+          if (/#EXT-X-STREAM-INF/.test(text)) {
+            const lines = text.split(/\r?\n/);
+            const i = lines.findIndex((l) => l.startsWith("#EXT-X-STREAM-INF"));
+            const variant = lines.slice(i + 1).find((l) => l.trim() && !l.startsWith("#"));
+            if (!variant) return 0;
+            url = new URL(variant.trim(), url).href;
+            text = await (await fetch(url)).text();
+          }
+          let d = 0;
+          for (const m of text.matchAll(/^#EXTINF:([\d.]+)/gm)) d += parseFloat(m[1]);
+          return d;
+        } catch { return 0; }
+      }
+      const showMsg = (title, text) => { document.getElementById("pmsg-title").textContent = title; document.getElementById("pmsg-text").textContent = text; document.getElementById("pmsg").classList.add("on"); };
+      const hideMsg = () => document.getElementById("pmsg").classList.remove("on");
+      const $ = (id) => document.getElementById(id);
+      $("content-url").addEventListener("input", () => { hideMsg(); if (lastContentDuration) { lastContentDuration = 0; renderBreaks(); } });
+      $("btn-add").onclick = () => { breaks.push(mk()); renderBreaks(); };
+
+      function renderBreaks() {
+        const box = $("breaks");
+        box.innerHTML = "";
+        breaks.forEach((b, i) => {
+          if (b.position === "mid" && !(Number(b.time) > 0)) b.time = 20;
+          const late = lateMidroll(b);
+          const el = document.createElement("div");
+          el.className = "brk";
+          const isList = b.forceList || b.nofill || b.hostedList || b.ads.length > 1;
+          el.innerHTML = `
+            <div class="bar">
+              <b>Break ${i + 1}</b>
+              <select class="inline" data-k="position"><option value="pre">Preroll</option><option value="mid">Midroll</option><option value="post">Postroll</option></select>
+              ${b.position === "mid" ? `<span class="small">at</span> <input data-k="time" type="number" min="1" step="1" value="${b.time}" ${lastContentDuration ? `max="${Math.max(1, Math.ceil(lastContentDuration) - 1)}"` : ""} class="${late ? "bad" : ""}" style="width:5.5rem" /> <span class="small">s</span>` : ""}
+              <span style="flex:1"></span>
+              <button data-act="remove">remove</button>
+            </div>
+            ${late ? `<div class="brk-err">A midroll must start before the content ends (${fmt(lastContentDuration)}). Pick a time up to ${Math.max(1, Math.ceil(lastContentDuration) - 1)} s.</div>` : ""}
+            <div class="ads"></div>
+            <div class="bar" style="margin-top:.4rem">
+              <button data-act="add-ad" ${b.nofill || b.hostedList ? "disabled" : ""}>+ ad</button>
+              <label class="small" title="Leave empty for an ad that cannot be skipped">skip after <input data-k="skipAfter" type="number" min="0" step="1" value="${b.skipAfter}" placeholder="never" /> s</label>
+            </div>`;
+          el.querySelector('[data-k="position"]').value = b.position;
+          const ads = el.querySelector(".ads");
+          if (!b.nofill && !b.hostedList) {
+            b.ads.forEach((ad, j) => {
+              const r = document.createElement("div"); r.className = "adsel";
+              r.innerHTML = `<select data-ad="${j}">${CREATIVES.filter((c) => !c.hidden || c.key === ad.key).map((c) => `<option value="${c.key}" ${c.key === ad.key ? "selected" : ""}>${c.label}</option>`).join("")}</select><button data-act="rm-ad" data-ad="${j}">×</button>`;
+              ads.appendChild(r);
+              if (ad.key === "custom") {
+                const c = document.createElement("div"); c.className = "adsel";
+                c.innerHTML = `<input data-ad-uri="${j}" type="text" value="${ad.uri || ""}" placeholder="Paste your ad URL (https://…/ad.m3u8)" />${ad.uri ? `<span class="small">${ad.measuring ? "reading length…" : ad.measured ? fmt(ad.duration) : "length unknown, using 15 s"}</span>` : ""}`;
+                ads.appendChild(c);
+              }
+            });
+          }
+          el.addEventListener("change", (e) => {
+            const t = e.target;
+            if (t.dataset.k) { b[t.dataset.k] = t.type === "checkbox" ? t.checked : t.value; if (t.dataset.k === "time") b.time = Number(t.value) || 0; renderBreaks(); }
+            else if (t.dataset.ad !== undefined) { b.ads[Number(t.dataset.ad)] = { key: t.value, uri: "", duration: 15 }; renderBreaks(); }
+            else if (t.dataset.adUri !== undefined) {
+              const ad = b.ads[Number(t.dataset.adUri)];
+              ad.uri = t.value.trim(); ad.duration = 15; ad.measured = false; ad.measuring = !!ad.uri;
+              renderBreaks();
+              if (ad.uri) measureAdDuration(ad.uri).then((d) => { if (ad.uri !== t.value.trim()) return; ad.measuring = false; if (d > 0) { ad.duration = Math.round(d * 10) / 10; ad.measured = true; } renderBreaks(); });
+            }
+          });
+          el.addEventListener("click", (e) => {
+            const act = e.target.dataset.act;
+            if (act === "remove") { breaks.splice(i, 1); renderBreaks(); }
+            if (act === "add-ad") { b.ads.push({ key: "apple15" }); renderBreaks(); }
+            if (act === "rm-ad") { b.ads.splice(Number(e.target.dataset.ad), 1); renderBreaks(); }
+          });
+          box.appendChild(el);
+        });
+        showManifest(daterangeLines(lastContentDuration, BASE_DATE), false);
+      }
+
+      // ------------------------------------------------------------------
+      // Manifest injection: rewrite the content's media playlists
+      // ------------------------------------------------------------------
+      const BASE_DATE = new Date("2026-01-01T00:00:00.000Z");
+
+      // A data: URL, not a blob: hls.js appends _HLS_start_offset to every
+      // asset-list URL except data: ones, and a blob URL with a query fails.
+      // Skip offset in seconds, or undefined. A list break carries it in the asset list's SKIP-CONTROL, a
+      // single-ad break as X-SKIP-CONTROL-OFFSET on its tag, so both places the SDK reads are exercised.
+      const skipAfterOf = (b) => (!b.restrictSkip && b.skipAfter !== "" && b.skipAfter !== null && Number(b.skipAfter) >= 0 ? Number(b.skipAfter) : undefined);
+      const listUrl = (b) => {
+        if (b.hostedList) return b.hostedList;
+        const assets = b.nofill ? [] : b.ads.map((a) => ({ URI: adOf(a).uri, DURATION: adOf(a).duration }));
+        const json = { ASSETS: assets };
+        if (skipAfterOf(b) !== undefined) json["SKIP-CONTROL"] = { OFFSET: skipAfterOf(b) };
+        return "data:application/json;base64," + btoa(unescape(encodeURIComponent(JSON.stringify(json))));
+      };
+
+      // The interstitial tags this page puts into the content playlist, one attribute per line, with each
+      // inline asset list decoded. A preview while the breaks are edited; the exact lines once injected.
+      let lastContentDuration = 0;
+      // A midroll at or past the end of the content never plays. Known once the stream has loaded once.
+      const lateMidroll = (b) => b.position === "mid" && lastContentDuration > 0 && Number(b.time) >= lastContentDuration;
+      let manifestText = "";
+      function showManifest(lines, injected) {
+        const el = $("manifest");
+        if (!el) return;
+        el.innerHTML = "";
+        const parts = [];
+        if (lines.length === 0) { el.textContent = "No ad breaks."; manifestText = ""; $("manifest-state").textContent = ""; return; }
+        lines.forEach((line, i) => {
+          const tag = document.createElement("div");
+          if (i > 0) tag.style.marginTop = ".8rem";
+          const head = document.createElement("span"); head.className = "tag"; head.textContent = "#EXT-X-DATERANGE:"; tag.appendChild(head);
+          const attrs = [...line.slice("#EXT-X-DATERANGE:".length).matchAll(/([A-Z0-9-]+)=("[^"]*"|[^,]*)/g)];
+          attrs.forEach((m, j) => tag.appendChild(document.createTextNode(`\n  ${m[1]}=${m[2]}${j < attrs.length - 1 ? "," : ""}`)));
+          const list = /X-ASSET-LIST="data:application\/json;base64,([^"]+)"/.exec(line);
+          if (list) {
+            let json;
+            try { json = JSON.stringify(JSON.parse(decodeURIComponent(escape(atob(list[1])))), null, 2); } catch { json = "(could not decode)"; }
+            const j = document.createElement("div"); j.className = "json";
+            j.textContent = "  asset list (decoded):\n" + json.split("\n").map((l) => "    " + l).join("\n");
+            tag.appendChild(j);
+            parts.push(line, "  asset list (decoded): " + json);
+          } else parts.push(line);
+          el.appendChild(tag);
+        });
+        manifestText = parts.join("\n");
+        $("manifest-state").textContent = injected
+          ? "exactly as injected into the content playlist"
+          : "preview" + (lastContentDuration ? "" : ": the postroll START-DATE is set from the content length at load");
+      }
+
+      function daterangeLines(contentDuration, base) {
+        return breaks.map((b) => {
+          const offset = b.position === "pre" ? 0 : b.position === "post" ? contentDuration : b.time;
+          const start = new Date(base.getTime() + offset * 1000).toISOString();
+          const a = [`ID="${b.id}"`, `CLASS="com.apple.hls.interstitial"`, `START-DATE="${start}"`];
+          if (b.position === "pre") a.push(`CUE="PRE"`);
+          if (b.position === "post") a.push(`CUE="POST"`);
+          // ONCE: a break plays one time only. hls.js drops it from the schedule
+          // after it ends (played or skipped), so seeking back over it does not
+          // play it again and its mark leaves the seek bar.
+          if (b.position === "mid" && !window.__noOnce) a.push(`X-CUE="ONCE"`);
+          const isList = b.forceList || b.nofill || b.hostedList || b.ads.length > 1;
+          if (isList) {
+            a.push(`X-ASSET-LIST="${listUrl(b)}"`);
+            if (!b.nofill && !b.hostedList) a.push(`DURATION=${b.ads.reduce((s, x) => s + adOf(x).duration, 0)}`);
+          } else {
+            const c = adOf(b.ads[0] || { key: "apple10" });
+            a.push(`X-ASSET-URI="${c.uri}"`, `DURATION=${c.duration}`);
+            if (skipAfterOf(b) !== undefined) a.push(`X-SKIP-CONTROL-OFFSET=${skipAfterOf(b)}`);
+          }
+          if (Number(b.playoutLimit) > 0) a.push(`X-PLAYOUT-LIMIT=${Number(b.playoutLimit)}`);
+          a.push(`X-RESUME-OFFSET=0`);
+          // No JUMP here: hls.js would play the first break a seek passes. The page
+          // plays the last one instead (see pickSeekBreak), the way Hotstar does.
+          const restrict = [(b.restrictSkip || skipAfterOf(b) === undefined) && "SKIP"].filter(Boolean);
+          if (restrict.length) a.push(`X-RESTRICT="${restrict.join(",")}"`);
+          return "#EXT-X-DATERANGE:" + a.join(",");
+        });
+      }
+
+      function rewritePlaylist(text, isMain) {
+        const lines = text.split(/\r?\n/).filter((l) => !(l.startsWith("#EXT-X-DATERANGE") && /CLASS="com\.apple\.hls\.interstitial"/.test(l)));
+        if (!isMain || breaks.length === 0) return lines.join("\n");
+        const firstInf = lines.findIndex((l) => l.startsWith("#EXTINF"));
+        if (firstInf < 0) return lines.join("\n");
+        let duration = 0;
+        lines.forEach((l) => { const m = /^#EXTINF:([\d.]+)/.exec(l); if (m) duration += parseFloat(m[1]); });
+        const out = lines.slice(0, firstInf);
+        const pdt = lines.find((l) => l.startsWith("#EXT-X-PROGRAM-DATE-TIME:"));
+        const base = pdt ? new Date(pdt.slice("#EXT-X-PROGRAM-DATE-TIME:".length)) : BASE_DATE;
+        if (!pdt) out.push("#EXT-X-PROGRAM-DATE-TIME:" + BASE_DATE.toISOString());
+        lastContentDuration = duration;
+        const late = breaks.filter(lateMidroll);
+        if (late.length) {
+          setTimeout(() => {
+            teardown(); renderBreaks();
+            showMsg("Midroll is after the end of the content",
+              `Your stream is ${fmt(duration)} long, but a midroll is set at ${late.map((b) => b.time + " s").join(", ")}. Pick a time up to ${Math.max(1, Math.ceil(duration) - 1)} s in step 2, then press Load & play.`);
+          }, 0);
+          log("qa", "midroll past content end", `${late.map((b) => b.time + " s").join(", ")} >= ${duration.toFixed(1)} s`, true);
+          return lines.join("\n");
+        }
+        const injected = daterangeLines(duration, base);
+        showManifest(injected, true);
+        out.push(...injected, ...lines.slice(firstInf));
+        log("hls", "breaks injected", `${breaks.length} break(s), content ${duration.toFixed(1)} s`);
+        return out.join("\n");
+      }
+
+      function makeLoaderClass() {
+        return class InjectingLoader extends Hls.DefaultConfig.loader {
+          constructor(config) {
+            super(config);
+            // hls.js plays each ad through its own Hls instance built from the
+            // same config; those carry assetPlayerId and must not be touched.
+            this.isAssetPlayer = config?.assetPlayerId !== undefined;
+          }
+          load(context, config, callbacks) {
+            const t = context.type;
+            if (!this.isAssetPlayer && ["manifest", "level", "audioTrack", "subtitleTrack"].includes(t)) {
+              const ok = callbacks.onSuccess;
+              callbacks.onSuccess = (response, stats, ctx, net) => {
+                if (typeof response.data === "string" && response.data.includes("#EXTINF")) {
+                  response.data = rewritePlaylist(response.data, t === "manifest" || t === "level");
+                }
+                ok(response, stats, ctx, net);
+              };
+            }
+            super.load(context, config, callbacks);
+          }
+        };
+      }
+
+      // ------------------------------------------------------------------
+      // Console log only: rows and player events as [fp-qa] lines
+      // ------------------------------------------------------------------
+      const t0 = Date.now();
+      const stamp = () => { const ms = Date.now() - t0, s = Math.floor(ms / 1000); return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}.${String(ms % 1000).padStart(3, "0")}`; };
+      const isAd = (n) => /^ad/i.test(n);
+      const entries = [];
+      const NOISE = new Set(["requestCompleted", "requestFailed", "requestCanceled", "pulse", "playerReady"]);
+      const logBody = $("logbody"), logEl = $("log");
+      function log(kind, name, details) {
+        const e = { t: stamp(), kind, name, details: details || "" };
+        entries.push(e);
+        console.debug(`[fp-qa] ${e.t} ${kind} ${name} ${e.details}`);
+        if (kind !== "row" || NOISE.has(name)) return; // player internals and per-segment rows stay in the console
+        const tr = document.createElement("tr");
+        tr.className = `evt${isAd(name) ? " ad" : ""}`;
+        tr.innerHTML = `<td class="t">${e.t}</td><td class="n">${name}</td><td class="d">${e.details}</td>`;
+        logBody.appendChild(tr);
+        filterRow(tr);
+        $("log-empty").style.display = "none";
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+      function filterRow(tr) { tr.style.display = $("ad-only").checked && !tr.classList.contains("ad") ? "none" : ""; }
+      $("ad-only").addEventListener("change", () => [...logBody.children].forEach(filterRow));
+      $("btn-copy-manifest").onclick = () => navigator.clipboard.writeText(manifestText);
+      $("btn-clear").onclick = () => { entries.length = 0; logBody.innerHTML = ""; $("log-empty").style.display = ""; };
+      $("btn-copy").onclick = () => navigator.clipboard.writeText(JSON.stringify(entries, null, 1));
+
+      // Rows: every beacon the SDK posts
+      const SHOW = new Set(["vesqnu", "plphti", "vepyco"]);
+      function recordRows(events) {
+        events.forEach((r) => {
+          const name = r.evna || "?";
+          // URLs only where they are news (the request and the ad's start); every other ad row repeats them
+          const urlKeys = new Set(["veadtaur", "veadasur", "veadlkur"]);
+          const showUrls = ["adRequest", "adResponse", "adPlay", "adError"].includes(name);
+          const parts = Object.keys(r).filter((k) => (SHOW.has(k) || k.startsWith("vead")) && (showUrls || !urlKeys.has(k))).map((k) => { const v = String(r[k]); return `${k}=${v.length > 70 ? v.slice(0, 67) + "…" : v}`; });
+          log("row", name, parts.join("  "));
+        });
+      }
+      const origFetch = window.fetch.bind(window);
+      window.fetch = (u, o) => { try { const b = JSON.parse(o?.body); if (Array.isArray(b?.events)) recordRows(b.events); } catch (_) {} return origFetch(u, o); };
+      if (navigator.sendBeacon) { const ob = navigator.sendBeacon.bind(navigator); navigator.sendBeacon = (u, d) => { try { const b = JSON.parse(d); if (Array.isArray(b?.events)) recordRows(b.events); } catch (_) {} return ob(u, d); }; }
+
+      // Dispatches: what the player integration hands the SDK, as it happens
+      const od = window.fastpixMetrix.dispatch.bind(window.fastpixMetrix);
+      window.fastpixMetrix.dispatch = (id, name, payload) => {
+        if (!["timeupdate", "requestCompleted", "requestFailed", "requestCanceled", "adprogress"].includes(name)) {
+          const d = payload && typeof payload === "object" ? Object.entries(payload).filter(([k]) => k.startsWith("view_ad_")).map(([k, v]) => `${k.slice(8)}=${String(v).slice(0, 50)}`).join(" ") : "";
+          log("dispatch", name, d);
+        }
+        return od(id, name, payload);
+      };
+
+      // ------------------------------------------------------------------
+      // Player
+      // ------------------------------------------------------------------
+      let video = $("video-player"), hls = null, skipTimer = null, inBreak = false, asset = null;
+      const skipOffsets = {};
+      // Seek past a "play if seeked past" break: hls.js plays the break and then resumes the content at the break,
+      // so the page remembers where the viewer was going and continues there once the content is back.
+      // Captured on document so it runs before hls.js reacts to the same seeking.
+      let lastSeek = null, resumeAt = null, dragUnhook = null;
+      // The page's own jump to where the viewer let go, after the break a seek played.
+      // It is not a new seek: hls.js reads its content position as 0:00 right after a
+      // break, so judged as one it looked like 0:00 → 1:38 and replayed an earlier break.
+      let pageResumeTo = null;
+      // Breaks that have ended (played or skipped) in this session. A break
+      // plays once - preroll, midroll or postroll; one that starts again is
+      // stopped (see below). Cleared when the player is started again.
+      const endedBreaks = new Set();
+      document.addEventListener("seeking", (e) => { if (e.target === video && !inBreak) lastSeek = { to: video.currentTime, at: performance.now() }; }, true);
+      const skipBtn = $("skip-ad"), clickBtn = $("click-ad"), adPlay = $("ad-play"), adLabel = $("ad-label");
+      // While an ad is on screen the content controls are hidden (no seeking past the
+      // ad). The ad bar has the same play / pause icon, and a click on the picture
+      // pauses or plays it too: the ad plays through the same element.
+      const PLAY_ICON = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+      const PAUSE_ICON = '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>';
+      const syncAdPlay = () => { const st = String(!video.paused); if (adPlay.dataset.state !== st) { adPlay.dataset.state = st; adPlay.innerHTML = video.paused ? PLAY_ICON : PAUSE_ICON; } };
+      const seekBtns = [...document.querySelectorAll(".seekbtn")];
+      const showSeek = (on) => seekBtns.forEach((b) => { b.style.display = on ? "inline-block" : "none"; });
+      const overlay = $("ad-overlay"), adTime = $("ad-time"), adFill = $("ad-progress-fill");
+      let adTicker = null;
+      const fmt = (sec) => { sec = Math.max(0, Math.floor(sec || 0)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`; };
+      const tickAd = () => {
+        const pl = asset?.player; if (!pl) return;
+        const pos = pl.currentTime || 0;
+        const dur = (pl.assetItem?.duration > 0 ? pl.assetItem.duration : pl.duration) || 0;
+        adTime.textContent = `${fmt(pos)} / ${fmt(dur)}`;
+        adFill.style.width = dur > 0 ? `${Math.min(100, (pos / dur) * 100)}%` : "0%";
+        adLabel.textContent = asset?.total > 1 ? `Ad ${asset.index + 1} of ${asset.total}` : "Ad";
+        syncAdPlay();
+      };
+      const enterAdUi = () => { stage.classList.add("in-ad"); overlay.classList.add("on"); syncAdPlay(); showSeek(false); clearInterval(adTicker); adTicker = setInterval(tickAd, 250); tickAd(); };
+      const leaveAdUi = () => { stage.classList.remove("in-ad"); overlay.classList.remove("on"); showSeek(true); clearInterval(adTicker); adTicker = null; };
+
+
+      function teardown() {
+        clearInterval(skipTimer); skipBtn.style.display = "none"; clickBtn.style.display = "none"; leaveAdUi(); showSeek(false);
+        try { video.fp?.destroy?.(); } catch (_) {}
+        try { hls?.destroy(); } catch (_) {}
+        hls = null; inBreak = false; asset = null; dragUnhook?.(); dragUnhook = null;
+        const fresh = video.cloneNode(false); video.replaceWith(fresh); video = fresh;
+        ["loadstart", "play", "playing", "pause", "waiting", "seeking", "seeked", "ended"].forEach((n) => video.addEventListener(n, () => log("el", "<video> " + n, `t=${video.currentTime.toFixed(2)}`)));
+        video.addEventListener("pause", () => { if (inBreak) syncAdPlay(); });
+        video.addEventListener("play", () => { if (inBreak) syncAdPlay(); });
+      }
+
+      // The last break between the two positions that has not played and is
+      // set to play when seeked past. Prerolls and postrolls are not seeked past.
+      function pickSeekBreak(from, to) {
+        const items = hls?.interstitialsManager?.schedule ?? [];
+        const hits = items.filter((it) => it.event && !it.event.cue?.pre && !it.event.cue?.post && !it.event.hasPlayed && !endedBreaks.has(it.event.identifier) &&
+          it.start > from + 0.5 && it.start <= to && (breaks.find((b) => b.id === it.event.identifier)?.restrictJump ?? true));
+        return hits.length ? hits[hits.length - 1] : null;
+      }
+
+      // Seek bar: content time, with a mark for every midroll not played yet.
+      // A played break leaves the schedule (CUE ONCE), so its mark goes with it.
+      const cbar = $("cbar"), cbarFill = $("cbar-fill"), cbarPos = $("cbar-pos");
+      let cbarDrag = null;
+      const contentDuration = () => hls?.interstitialsManager?.primary?.duration || lastContentDuration || 0;
+      const contentTime = () => (inBreak ? hls?.interstitialsManager?.primary?.currentTime : video.currentTime) || 0;
+      function renderSeekBar() {
+        const dur = contentDuration();
+        const pos = cbarDrag !== null ? cbarDrag * dur : contentTime();
+        cbarFill.style.width = dur > 0 ? `${Math.min(100, (pos / dur) * 100)}%` : "0%";
+        cbarPos.textContent = `${fmt(pos)} / ${fmt(dur)}`;
+        stage.classList.toggle("no-player", !hls);
+        stage.classList.toggle("paused", video.paused);
+        const playing = !video.paused;
+        if (pcPlay.dataset.state !== String(playing)) {
+          pcPlay.dataset.state = String(playing);
+          pcPlay.innerHTML = playing ? '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+        }
+        pcMute.style.opacity = video.muted ? ".5" : "1";
+        const marks = (hls?.interstitialsManager?.schedule ?? []).filter((it) => it.event && !it.event.cue?.pre && !it.event.cue?.post && !it.event.hasPlayed);
+        const key = dur + "|" + marks.map((it) => it.event.identifier).join(",");
+        if (cbar.dataset.marks !== key) {
+          cbar.dataset.marks = key;
+          cbar.querySelectorAll(".cbar-mark").forEach((m) => m.remove());
+          if (dur > 0) marks.forEach((it) => { const m = document.createElement("div"); m.className = "cbar-mark"; m.style.left = `${(it.start / dur) * 100}%`; m.title = `${it.event.identifier} at ${fmt(it.start)}`; cbar.appendChild(m); });
+        }
+      }
+      setInterval(renderSeekBar, 250);
+      const stage = document.querySelector(".stage"), pcPlay = $("pc-play"), pcMute = $("pc-mute");
+      const togglePlay = () => { if (!hls) return; video.paused ? video.play() : video.pause(); if (inBreak) syncAdPlay(); };
+      pcPlay.onclick = togglePlay;
+      pcMute.onclick = () => { video.muted = !video.muted; };
+      $("pc-fs").onclick = () => { document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen?.(); };
+      // A click on the picture plays or pauses, as on most players
+      stage.addEventListener("click", (e) => { if (e.target.tagName === "VIDEO") togglePlay(); });
+      // Touch has no hover: a tap shows the controls for three seconds
+      let touchTimer = null;
+      stage.addEventListener("touchstart", () => { stage.classList.add("touched"); clearTimeout(touchTimer); touchTimer = setTimeout(() => stage.classList.remove("touched"), 3000); }, { passive: true });
+      const fracAt = (e) => { const r = cbar.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
+      cbar.addEventListener("pointerdown", (e) => { if (inBreak || !hls) return; cbar.setPointerCapture(e.pointerId); cbarDrag = fracAt(e); renderSeekBar(); });
+      cbar.addEventListener("pointermove", (e) => { if (cbarDrag === null) return; cbarDrag = fracAt(e); renderSeekBar(); });
+      // One seek, on release: dragging this bar never seeks along the way
+      cbar.addEventListener("pointerup", (e) => {
+        if (cbarDrag === null) return;
+        const t = fracAt(e) * contentDuration(); cbarDrag = null;
+        if (!inBreak && contentDuration() > 0) { video.currentTime = Math.min(t, contentDuration() - 0.5); log("qa", "seek bar", `to ${fmt(t)}`); }
+      });
+      cbar.addEventListener("pointercancel", () => { cbarDrag = null; });
+
+      function start() {
+        resumeAt = null; pageResumeTo = null; lastSeek = null; endedBreaks.clear();
+        teardown();
+        if (!window.Hls || !Hls.isSupported()) { log("hls", "hls.js not supported here", "", true); return; }
+        const src = $("content-url").value.trim();
+        if (!src) {
+          showMsg("Stream URL is missing", "The .m3u8 is not configured. Paste your stream URL in step 1, then press Load & play.");
+          log("hls", "no content URL", "", true); return;
+        }
+        if (!/^https?:\/\//i.test(src)) {
+          showMsg("This is not a stream URL", "Paste a full https:// address of an HLS stream (.m3u8).");
+          log("hls", "bad content URL", src, true); return;
+        }
+        hideMsg();
+        log("hls", "loading", src);
+
+        hls = new Hls({ pLoader: makeLoaderClass() });
+        const E = Hls.Events, on = (k, fn) => E[k] && hls.on(E[k], fn);
+        on("INTERSTITIAL_STARTED", (_e, d) => {
+          inBreak = true;
+          const ev = d?.event;
+          lastSeek = null;
+          log("hls", "INTERSTITIAL_STARTED", ev?.identifier);
+          // Safety net: a break that already ended must not play again. If
+          // hls.js starts it anyway (the content was put back on its start
+          // before hls.js dropped it), end it at once instead of looping.
+          if (ev?.identifier && endedBreaks.has(ev.identifier)) {
+            log("qa", "repeat break stopped", `${ev.identifier} already ended; skipping it instead of playing it again`, true);
+            setTimeout(() => hls?.interstitialsManager?.skip(), 0);
+            return;
+          }
+        });
+        on("ASSET_LIST_LOADING", (_e, d) => log("hls", "ASSET_LIST_LOADING", d?.event?.identifier));
+        on("ASSET_LIST_LOADED", (_e, d) => { const o = d?.assetListResponse?.["SKIP-CONTROL"]?.OFFSET; if (typeof o === "number") skipOffsets[d.event.identifier] = o; log("hls", "ASSET_LIST_LOADED", `${d?.assetListResponse?.ASSETS?.length ?? 0} asset(s)`); });
+        on("INTERSTITIAL_ASSET_STARTED", (_e, d) => {
+          asset = { id: d?.asset?.identifier, player: d?.player, index: d?.assetListIndex ?? 0, total: d?.event?.assetList?.length ?? 1 };
+          log("hls", "INTERSTITIAL_ASSET_STARTED", `index ${d?.assetListIndex}`);
+          enterAdUi();
+          clearInterval(skipTimer);
+          if (d?.event?.restrictions?.skip) { skipBtn.style.display = "none"; return; }
+          const tagOffset = Number(d?.event?.dateRange?.attr?.["X-SKIP-CONTROL-OFFSET"]);
+          const offset = skipOffsets[d.event.identifier] ?? (Number.isFinite(tagOffset) ? tagOffset : 0);
+          skipBtn.style.display = "inline-block";
+          const tick = () => { const left = Math.ceil(offset - (d.player?.currentTime ?? 0)); skipBtn.disabled = left > 0; skipBtn.textContent = left > 0 ? `Skip ad in ${left}` : "Skip ad"; };
+          tick(); skipTimer = setInterval(tick, 250);
+        });
+        on("INTERSTITIAL_ASSET_ENDED", () => { asset = null; log("hls", "INTERSTITIAL_ASSET_ENDED", ""); });
+        on("INTERSTITIAL_ASSET_ERROR", (_e, d) => log("hls", "INTERSTITIAL_ASSET_ERROR", `${d?.details ?? ""} ${d?.error?.message ?? ""}`, true));
+        // A postroll never resumes the content, so the overlay is also taken down when the last break ends
+        const endBreakUi = () => { inBreak = false; asset = null; clearInterval(skipTimer); skipBtn.style.display = "none"; clickBtn.style.display = "none"; leaveAdUi(); };
+        let primaryResumedAt = 0;
+        on("INTERSTITIAL_ENDED", (_e, d) => {
+          if (d?.event?.cue?.post || d?.scheduleIndex === (d?.schedule?.length ?? 0) - 1) endBreakUi();
+          log("hls", "INTERSTITIAL_ENDED", "");
+          // hls.js drops a played ONCE break from its schedule and then looks for
+          // the content section it was moving to in the old schedule. When the
+          // removal merged two sections (a preroll plus one midroll is enough)
+          // it finds nothing, never resumes the content, and the player sits on
+          // the ended ad. Resume it ourselves if hls.js has not within 400 ms.
+          const ev = d?.event, endedAt = performance.now();
+          if (ev?.identifier) endedBreaks.add(ev.identifier);
+          if (!ev?.cue?.once || ev.cue.post) return;
+          setTimeout(() => {
+            if (!hls || primaryResumedAt >= endedAt) return;
+            // Just past the break's start, never on it: landing exactly on the
+            // start made hls.js open the same break again, over and over.
+            const t = resumeAt ?? (ev.startTime ?? 0) + (ev.resumeOffset > 0 ? ev.resumeOffset : 0) + 0.25;
+            resumeAt = null;
+            endBreakUi();
+            log("qa", "content resumed by the page", `hls.js did not return to the content after ${ev.identifier}; continuing at ${fmt(t)}`);
+            hls.interstitialsManager.primary.currentTime = t;
+            video.play().catch(() => {});
+          }, 400);
+        });
+        on("INTERSTITIALS_PRIMARY_RESUMED", () => {
+          primaryResumedAt = performance.now();
+          endBreakUi(); log("hls", "INTERSTITIALS_PRIMARY_RESUMED", "");
+          if (resumeAt !== null) { const t = resumeAt; resumeAt = null; setTimeout(() => { pageResumeTo = t; video.currentTime = t; log("qa", "continue after break", `${t.toFixed(1)} s`); }, 0); }
+        });
+        on("ERROR", (_e, d) => {
+          if (!d?.fatal) return;
+          log("hls", "ERROR", `${d.type} ${d.details}`, true);
+          if (/manifest/i.test(d.details || "")) showMsg("Could not load this stream", "Check that the .m3u8 URL is correct and allows cross-origin requests (CORS).");
+        });
+
+        hls.loadSource(src);
+        hls.attachMedia(video);
+        // A drag on the seek bar is many seeks in a row, and hls.js decides on
+        // each one. Dragging from 0:10 to 1:00 opened the 0:20 break at the
+        // first step past it; the rest of the drag then moved the ad, and the
+        // content came back at 0:20. Give hls.js the drag only once it has
+        // stood still, so it sees the one jump from 0:10 to 1:00. The SDK
+        // still receives every seek, as it would in a real player.
+        const ic = hls.interstitialsController;
+        // hls.js bug (1.7.4): when it looks up the item at a position, it ends a
+        // preroll at the preroll's ad length, even after the preroll has played.
+        // With a 25 s preroll every position from 0:00 to 0:25 resolved to the
+        // preroll: a seek back to 0:20 jumped into the preroll and came out at
+        // 0:00, and asking for the 0:20 break started the preroll instead, over
+        // and over. Once the preroll has played, the lookup skips past it.
+        const schedProto = ic?.schedule && Object.getPrototypeOf(ic.schedule);
+        if (schedProto?.findItemIndexAtTime && !schedProto.__qaPrerollFix) {
+          const findAt = schedProto.findItemIndexAtTime;
+          schedProto.findItemIndexAtTime = function (pos, type) {
+            const i = findAt.call(this, pos, type);
+            const ev = this.items?.[i]?.event;
+            if (!ev?.cue?.pre || !ev.hasPlayed) return i;
+            for (let k = i + 1; k < this.items.length; k++) {
+              const r = type && type !== "primary" ? this.items[k][type] : this.items[k];
+              if (pos === r.start || (pos > r.start && pos < r.end)) return k;
+            }
+            return i;
+          };
+          schedProto.__qaPrerollFix = true;
+        }
+        if (ic?.onSeeking && ic?.onTimeupdate && !window.__noWrap) {
+          const hlsSeeking = ic.onSeeking, hlsTimeupdate = ic.onTimeupdate;
+          let dragSettle = null, lastContentTime = null;
+          video.removeEventListener("seeking", hlsSeeking);
+          video.removeEventListener("timeupdate", hlsTimeupdate);
+          const onSeek = () => {
+            if (inBreak) return hlsSeeking();
+            lastContentTime = video.currentTime;
+            clearTimeout(dragSettle);
+            dragSettle = setTimeout(() => { dragSettle = null; settleSeek(); }, 400);
+          };
+          // hls.js has not seen the seek yet, so its primary position is still
+          // where the viewer left. A seek forward past breaks that have not
+          // played plays the last of them, then continues where the viewer let go.
+          const settleSeek = () => {
+            const from = hls.interstitialsManager?.primary?.currentTime ?? 0;
+            const to = video.currentTime;
+            if (pageResumeTo !== null && Math.abs(to - pageResumeTo) < 1) { pageResumeTo = null; return hlsSeeking(); }
+            pageResumeTo = null;
+            const item = to > from + 1 ? pickSeekBreak(from, to) : null;
+            if (!item) return hlsSeeking();
+            resumeAt = to;
+            log("qa", "seek past break", `${fmt(from)} → ${fmt(to)}: playing ${item.event.identifier} (${fmt(item.start)}), then continuing at ${fmt(to)}`);
+            hls.interstitialsManager.integrated.currentTime = item.integrated.start;
+          };
+          // A click on the seek bar moves the clock at once, but Chrome raises
+          // its seeking a moment later. A timeupdate in between showed hls.js
+          // 1:00, it took that for playback reaching the 0:20 break, and the
+          // ad's load then cancelled the seeking: the page never saw the seek
+          // and the content came back at 0:20. A forward jump that playback
+          // alone cannot explain is that seek, seen early. So is any jump
+          // backwards: playback never goes back. Passed on as a timeupdate,
+          // a seek back from 0:22 to 0:05 moved hls.js's position to 0:05
+          // already; the seek itself then looked like no move at all, hls.js
+          // ignored it, stayed on the 0:40 break it was loading ahead, never
+          // loaded 0:05, and the player sat seeking for good.
+          const onTime = () => {
+            if (inBreak) { lastContentTime = null; return hlsTimeupdate(); }
+            const t = video.currentTime;
+            if (dragSettle === null && lastContentTime !== null && (t - lastContentTime > 1.5 || t < lastContentTime - 0.25)) {
+              lastSeek = { to: t, at: performance.now() };
+              return onSeek();
+            }
+            lastContentTime = t;
+            if (dragSettle === null) hlsTimeupdate();
+          };
+          // Swapped on the controller itself, not only on the element: when a
+          // preroll ends hls.js attaches its listeners to the video again from
+          // these two properties. It re-attached its own seeking handler, which
+          // then took every seek before the page could, and a seek past a
+          // midroll after a preroll never played the midroll.
+          ic.onSeeking = onSeek;
+          ic.onTimeupdate = onTime;
+          video.addEventListener("seeking", onSeek);
+          video.addEventListener("timeupdate", onTime);
+          dragUnhook = () => { clearTimeout(dragSettle); video.removeEventListener("seeking", onSeek); video.removeEventListener("timeupdate", onTime); };
+        }
+        window.fastpixMetrix.tracker(video, {
+          debug: true, configDomain: "anlytix.app", hlsjs: hls, Hls: Hls,
+          data: { workspace_id: "1223116046878850891", player_name: "HTML5 HLS.js Player (QA ad page)", player_init_time: window.fastpixMetrix.utilityMethods.now(), video_title: "Fastpix-Video", video_id: "ad-events" },
+        });
+        showSeek(true);
+        video.play().catch(() => log("hls", "press play on the video", "the browser blocked autoplay"));
+      }
+
+      $("btn-load").onclick = start;
+      // Skip skips the ad on screen, like YouTube or Hotstar: the next ad of the
+      // break starts. hls.js's own skip() ends the whole break, so it is used
+      // only on the last ad. Jumping the break's timeline to the next ad's
+      // start makes hls.js end this ad and start that one.
+      skipBtn.onclick = () => {
+        const im = hls?.interstitialsManager;
+        const ip = im?.interstitialPlayer;
+        const list = im?.playingItem?.event?.assetList ?? [];
+        const index = ip?.playingIndex ?? -1;
+        video.fp?.dispatch("adskipped");
+        const next = index >= 0 ? list[index + 1] : undefined;
+        if (ip && next) {
+          log("qa", "skip ad", `ad ${index + 1} of ${list.length} skipped, starting ad ${index + 2}`);
+          ip.currentTime = next.startOffset + 0.05;
+        } else {
+          log("qa", "skip ad", list.length > 1 ? `last ad (${list.length} of ${list.length}) skipped, break ends` : "break skipped");
+          im?.skip();
+        }
+      };
+      // Content seeks only; the buttons are hidden while an ad is on screen
+      $("back10").onclick = () => { if (!inBreak) video.currentTime = Math.max(0, video.currentTime - 10); };
+      $("fwd10").onclick = () => { if (!inBreak) video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 10); };
+      adPlay.onclick = (e) => { e.stopPropagation(); video.paused ? video.play() : video.pause(); syncAdPlay(); };
+      clickBtn.onclick = () => video.fp?.dispatch("adclick");
+
+      // Deep links: ?scenario=mid-pod&content=apple&autoplay=1
+      const q = new URLSearchParams(location.search);
+      const qsrc = q.get("src") || CONTENT[q.get("content")];
+      if (qsrc) $("content-url").value = qsrc;
+      breaks = [mk()];
+      renderBreaks();
+      // ?ad=fastpix swaps every creative in the scenario for that one (useful where the Apple
+      // creatives do not decode); ?limit=8 adds a playout limit so a long creative ends quickly.
+      if (q.get("ad") && creative(q.get("ad"))) breaks.forEach((b) => { b.ads = b.ads.map(() => ({ key: q.get("ad") })); });
+      if (Number(q.get("limit")) > 0) breaks.forEach((b) => { b.playoutLimit = q.get("limit"); });
+      if (q.get("ad") || q.get("limit")) renderBreaks();
+      if (q.get("autoplay") === "1") { video.muted = true; start(); }
+    </script>
+  </body>
+</html>

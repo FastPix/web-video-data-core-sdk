@@ -408,6 +408,12 @@ export const setupHlsMonitoring = (
         view_ad_break_position: position,
         view_ad_duration: duration,
         view_ad_time_offset: timeOffset,
+        // The break's own position. Read live, a break opened by a jump to its
+        // start could read a hair under it (29,98 s for a 0:30 break) and show
+        // as 0:29. A postroll keeps the live read: it opens where content ended.
+        ...(position !== "postroll" && typeof timeOffset === "number"
+          ? { player_playhead_time: timeOffset }
+          : {}),
         view_ad_asset_hostname: assetUrl ? getHostName(assetUrl) : undefined,
         // Not a standard interstitial attribute. Present only when the SSAI
         // vendor writes it onto the EXT-X-DATERANGE.
@@ -715,6 +721,14 @@ export const setupHlsMonitoring = (
     "assetListLoading",
     (_event: any, data: any) => {
       const event = data?.event;
+      // hls.js 1.7.4 re-fetches a played preroll's list once the last midroll
+      // is behind the playhead: its buffer preloader still sees the preroll on
+      // the timeline. Nothing will play from it, and reporting it added an
+      // adRequest/adResponse at 0:00 and inflated view_ad_request_count. The
+      // matching response is dropped too, as no request is left open for it.
+      if (event?.hasPlayed === true) {
+        return;
+      }
       const breakId = event?.identifier ?? event?.dateRange?.id;
 
       openListRequests.add(breakId ?? "break");
