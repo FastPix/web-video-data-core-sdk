@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import fastpixMetrix from "@fastpix/video-data-core";
 import Hls from "hls.js";
 import dashjs from "dashjs";

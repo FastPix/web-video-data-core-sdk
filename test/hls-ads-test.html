@@ -46,6 +46,7 @@
       .stage.in-ad #pc, .stage.no-player #pc { display: none; }
       #cbar { position: relative; height: 5px; background: rgba(255,255,255,.35); border-radius: 3px; cursor: pointer; touch-action: none; transition: height .1s; }
       #cbar:hover { height: 7px; }
+      @media (prefers-reduced-motion: reduce) { #pc, #cbar { transition: none; } }
       #cbar::before { content: ""; position: absolute; left: 0; right: 0; top: -9px; bottom: -9px; }
       #cbar-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #fff; border-radius: 3px; pointer-events: none; }
       .cbar-mark { position: absolute; top: -1px; bottom: -1px; width: 4px; margin-left: -2px; background: #f5b800; border-radius: 2px; pointer-events: none; }
@@ -72,7 +73,7 @@
       #log { height: 55vh; min-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; font: 12px/1.45 ui-monospace, Menlo, monospace; }
       #log table { border-collapse: collapse; width: 100%; }
       #log th { position: sticky; top: 0; background: #fafafa; text-align: left; padding: .35rem .6rem; font-weight: 600; border-bottom: 1px solid var(--line); }
-      #log td { padding: .25rem .6rem; border-bottom: 1px solid #f0f0f0; vertical-align: top; white-space: pre-wrap; word-break: break-word; }
+      #log td { padding: .25rem .6rem; border-bottom: 1px solid #f0f0f0; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
       #log td.t { color: var(--mut); white-space: nowrap; }
       #log td.d { color: var(--mut); }
       tr.evt td.n { font-weight: 600; }
@@ -104,7 +105,7 @@
       <div>
         <section class="step">
           <h2>1 · Your stream</h2>
-          <input id="content-url" type="text" inputmode="url" style="width:100%" placeholder="Paste your stream URL, e.g. https://stream.fastpix.com/…/playlist.m3u8" />
+          <input id="content-url" type="text" inputmode="url" aria-label="Stream URL" style="width:100%" placeholder="Paste your stream URL, e.g. https://stream.fastpix.com/…/playlist.m3u8" />
         </section>
 
         <section class="step">
@@ -121,7 +122,7 @@
             <div id="ad-overlay">
               <div class="ad-progress"><div id="ad-progress-fill"></div></div>
               <div class="ad-row">
-                <button id="ad-play" title="Play / pause"><svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg></button>
+                <button id="ad-play" title="Play / pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg></button>
                 <span class="ad-tag" id="ad-label">Ad</span>
                 <span id="ad-time">0:00 / 0:00</span>
                 <button id="skip-ad">Skip ad</button>
@@ -130,11 +131,11 @@
             <div id="pc">
               <div id="cbar" title="Yellow marks: breaks not played yet. A seek past several plays the last one, then continues where you let go."><div id="cbar-fill"></div></div>
               <div class="pc-row">
-                <button id="pc-play" title="Play / pause"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+                <button id="pc-play" title="Play / pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></button>
                 <span id="cbar-pos">0:00 / 0:00</span>
                 <span class="pc-sp"></span>
-                <button id="pc-mute" title="Mute"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05A4.5 4.5 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06A9 9 0 0 0 14 3.23z"/></svg></button>
-                <button id="pc-fs" title="Full screen"><svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg></button>
+                <button id="pc-mute" title="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05A4.5 4.5 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06A9 9 0 0 0 14 3.23z"/></svg></button>
+                <button id="pc-fs" title="Full screen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg></button>
               </div>
             </div>
           </div>
@@ -171,7 +172,11 @@
       </div>
     </main>
 
-    <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+    <script
+      src="https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js"
+      integrity="sha384-p9vgU/7IYJWd3I4STrtqxqR/2cAQlhIX7D/HrTnIMEjjcUox165b7se7sxmm3zDg"
+      crossorigin="anonymous"
+    ></script>
     <script src="/dist/index.js"></script>
     <script>
       // ------------------------------------------------------------------
@@ -235,7 +240,7 @@
             text = await (await fetch(url)).text();
           }
           let d = 0;
-          for (const m of text.matchAll(/^#EXTINF:([\d.]+)/gm)) d += parseFloat(m[1]);
+          for (const m of text.matchAll(/^#EXTINF:([\d.]+)/gm)) d += Number.parseFloat(m[1]);
           return d;
         } catch { return 0; }
       }
@@ -245,20 +250,44 @@
       $("content-url").addEventListener("input", () => { hideMsg(); if (lastContentDuration) { lastContentDuration = 0; renderBreaks(); } });
       $("btn-add").onclick = () => { breaks.push(mk()); renderBreaks(); };
 
+      // The "at [__] s" field of a midroll; nothing for a preroll or postroll
+      function midrollTimeField(b, late) {
+        if (b.position !== "mid") {
+          return "";
+        }
+        const maxAttr = lastContentDuration ? `max="${Math.max(1, Math.ceil(lastContentDuration) - 1)}"` : "";
+        const badClass = late ? "bad" : "";
+        return `<span class="small">at</span> <input data-k="time" type="number" min="1" step="1" value="${b.time}" ${maxAttr} class="${badClass}" style="width:5.5rem" /> <span class="small">s</span>`;
+      }
+      const adOptionHtml = (c, ad) => {
+        const selected = c.key === ad.key ? "selected" : "";
+        return `<option value="${c.key}" ${selected}>${c.label}</option>`;
+      };
+      // The length shown next to a pasted ad URL
+      function adLengthNote(ad) {
+        if (ad.measuring) {
+          return "reading length…";
+        }
+        if (ad.measured) {
+          return fmt(ad.duration);
+        }
+        return "length unknown, using 15 s";
+      }
+
       function renderBreaks() {
         const box = $("breaks");
         box.innerHTML = "";
         breaks.forEach((b, i) => {
-          if (b.position === "mid" && !(Number(b.time) > 0)) b.time = 20;
+          const time = Number(b.time);
+          if (b.position === "mid" && (Number.isNaN(time) || time <= 0)) b.time = 20;
           const late = lateMidroll(b);
           const el = document.createElement("div");
           el.className = "brk";
-          const isList = b.forceList || b.nofill || b.hostedList || b.ads.length > 1;
           el.innerHTML = `
             <div class="bar">
               <b>Break ${i + 1}</b>
               <select class="inline" data-k="position"><option value="pre">Preroll</option><option value="mid">Midroll</option><option value="post">Postroll</option></select>
-              ${b.position === "mid" ? `<span class="small">at</span> <input data-k="time" type="number" min="1" step="1" value="${b.time}" ${lastContentDuration ? `max="${Math.max(1, Math.ceil(lastContentDuration) - 1)}"` : ""} class="${late ? "bad" : ""}" style="width:5.5rem" /> <span class="small">s</span>` : ""}
+              ${midrollTimeField(b, late)}
               <span style="flex:1"></span>
               <button data-act="remove">remove</button>
             </div>
@@ -273,24 +302,44 @@
           if (!b.nofill && !b.hostedList) {
             b.ads.forEach((ad, j) => {
               const r = document.createElement("div"); r.className = "adsel";
-              r.innerHTML = `<select data-ad="${j}">${CREATIVES.filter((c) => !c.hidden || c.key === ad.key).map((c) => `<option value="${c.key}" ${c.key === ad.key ? "selected" : ""}>${c.label}</option>`).join("")}</select><button data-act="rm-ad" data-ad="${j}">×</button>`;
+              const options = CREATIVES.filter((c) => !c.hidden || c.key === ad.key).map((c) => adOptionHtml(c, ad)).join("");
+              r.innerHTML = `<select data-ad="${j}">${options}</select><button data-act="rm-ad" data-ad="${j}">×</button>`;
               ads.appendChild(r);
               if (ad.key === "custom") {
                 const c = document.createElement("div"); c.className = "adsel";
-                c.innerHTML = `<input data-ad-uri="${j}" type="text" value="${ad.uri || ""}" placeholder="Paste your ad URL (https://…/ad.m3u8)" />${ad.uri ? `<span class="small">${ad.measuring ? "reading length…" : ad.measured ? fmt(ad.duration) : "length unknown, using 15 s"}</span>` : ""}`;
+                const lengthNote = ad.uri ? `<span class="small">${adLengthNote(ad)}</span>` : "";
+                c.innerHTML = `<input data-ad-uri="${j}" type="text" value="${ad.uri || ""}" placeholder="Paste your ad URL (https://…/ad.m3u8)" />${lengthNote}`;
                 ads.appendChild(c);
               }
             });
           }
           el.addEventListener("change", (e) => {
             const t = e.target;
-            if (t.dataset.k) { b[t.dataset.k] = t.type === "checkbox" ? t.checked : t.value; if (t.dataset.k === "time") b.time = Number(t.value) || 0; renderBreaks(); }
+            if (t.dataset.k) {
+              b[t.dataset.k] = t.type === "checkbox" ? t.checked : t.value;
+              if (t.dataset.k === "time") {
+                b.time = Number(t.value) || 0;
+              }
+              renderBreaks();
+            }
             else if (t.dataset.ad !== undefined) { b.ads[Number(t.dataset.ad)] = { key: t.value, uri: "", duration: 15 }; renderBreaks(); }
             else if (t.dataset.adUri !== undefined) {
               const ad = b.ads[Number(t.dataset.adUri)];
               ad.uri = t.value.trim(); ad.duration = 15; ad.measured = false; ad.measuring = !!ad.uri;
               renderBreaks();
-              if (ad.uri) measureAdDuration(ad.uri).then((d) => { if (ad.uri !== t.value.trim()) return; ad.measuring = false; if (d > 0) { ad.duration = Math.round(d * 10) / 10; ad.measured = true; } renderBreaks(); });
+              if (ad.uri) {
+                measureAdDuration(ad.uri).then((d) => {
+                  if (ad.uri !== t.value.trim()) {
+                    return;
+                  }
+                  ad.measuring = false;
+                  if (d > 0) {
+                    ad.duration = Math.round(d * 10) / 10;
+                    ad.measured = true;
+                  }
+                  renderBreaks();
+                });
+              }
             }
           });
           el.addEventListener("click", (e) => {
@@ -328,6 +377,26 @@
       // A midroll at or past the end of the content never plays. Known once the stream has loaded once.
       const lateMidroll = (b) => b.position === "mid" && lastContentDuration > 0 && Number(b.time) >= lastContentDuration;
       let manifestText = "";
+      // NAME=value pairs of a tag's attribute list, in order. A value is quoted
+      // (and may hold commas) or runs to the next comma.
+      function attrPairs(list) {
+        const pairs = [];
+        let i = 0;
+        while (i < list.length) {
+          const eq = list.indexOf("=", i);
+          if (eq < 0) {
+            break;
+          }
+          const close = list[eq + 1] === '"' ? list.indexOf('"', eq + 2) : -1;
+          let end = close >= 0 ? close + 1 : list.indexOf(",", eq + 1);
+          if (end < 0) {
+            end = list.length;
+          }
+          pairs.push([list.slice(i, eq), list.slice(eq + 1, end)]);
+          i = end + 1;
+        }
+        return pairs;
+      }
       function showManifest(lines, injected) {
         const el = $("manifest");
         if (!el) return;
@@ -338,8 +407,8 @@
           const tag = document.createElement("div");
           if (i > 0) tag.style.marginTop = ".8rem";
           const head = document.createElement("span"); head.className = "tag"; head.textContent = "#EXT-X-DATERANGE:"; tag.appendChild(head);
-          const attrs = [...line.slice("#EXT-X-DATERANGE:".length).matchAll(/([A-Z0-9-]+)=("[^"]*"|[^,]*)/g)];
-          attrs.forEach((m, j) => tag.appendChild(document.createTextNode(`\n  ${m[1]}=${m[2]}${j < attrs.length - 1 ? "," : ""}`)));
+          const attrs = attrPairs(line.slice("#EXT-X-DATERANGE:".length));
+          attrs.forEach(([name, value], j) => tag.appendChild(document.createTextNode(`\n  ${name}=${value}${j < attrs.length - 1 ? "," : ""}`)));
           const list = /X-ASSET-LIST="data:application\/json;base64,([^"]+)"/.exec(line);
           if (list) {
             let json;
@@ -352,14 +421,44 @@
           el.appendChild(tag);
         });
         manifestText = parts.join("\n");
+        const previewNote = lastContentDuration ? "" : ": the postroll START-DATE is set from the content length at load";
         $("manifest-state").textContent = injected
           ? "exactly as injected into the content playlist"
-          : "preview" + (lastContentDuration ? "" : ": the postroll START-DATE is set from the content length at load");
+          : "preview" + previewNote;
+      }
+
+      // Seconds from the start of the content to the break
+      function breakOffset(b, contentDuration) {
+        if (b.position === "pre") {
+          return 0;
+        }
+        if (b.position === "post") {
+          return contentDuration;
+        }
+        return b.time;
+      }
+
+      // The ad part of the tag: one ad is X-ASSET-URI, more than one is X-ASSET-LIST
+      function assetAttrs(b) {
+        const isList = b.forceList || b.nofill || b.hostedList || b.ads.length > 1;
+        if (isList) {
+          const a = [`X-ASSET-LIST="${listUrl(b)}"`];
+          if (!b.nofill && !b.hostedList) {
+            a.push(`DURATION=${b.ads.reduce((s, x) => s + adOf(x).duration, 0)}`);
+          }
+          return a;
+        }
+        const c = adOf(b.ads[0] || { key: "apple10" });
+        const a = [`X-ASSET-URI="${c.uri}"`, `DURATION=${c.duration}`];
+        if (skipAfterOf(b) !== undefined) {
+          a.push(`X-SKIP-CONTROL-OFFSET=${skipAfterOf(b)}`);
+        }
+        return a;
       }
 
       function daterangeLines(contentDuration, base) {
         return breaks.map((b) => {
-          const offset = b.position === "pre" ? 0 : b.position === "post" ? contentDuration : b.time;
+          const offset = breakOffset(b, contentDuration);
           const start = new Date(base.getTime() + offset * 1000).toISOString();
           const a = [`ID="${b.id}"`, `CLASS="com.apple.hls.interstitial"`, `START-DATE="${start}"`];
           if (b.position === "pre") a.push(`CUE="PRE"`);
@@ -368,15 +467,7 @@
           // after it ends (played or skipped), so seeking back over it does not
           // play it again and its mark leaves the seek bar.
           if (b.position === "mid" && !window.__noOnce) a.push(`X-CUE="ONCE"`);
-          const isList = b.forceList || b.nofill || b.hostedList || b.ads.length > 1;
-          if (isList) {
-            a.push(`X-ASSET-LIST="${listUrl(b)}"`);
-            if (!b.nofill && !b.hostedList) a.push(`DURATION=${b.ads.reduce((s, x) => s + adOf(x).duration, 0)}`);
-          } else {
-            const c = adOf(b.ads[0] || { key: "apple10" });
-            a.push(`X-ASSET-URI="${c.uri}"`, `DURATION=${c.duration}`);
-            if (skipAfterOf(b) !== undefined) a.push(`X-SKIP-CONTROL-OFFSET=${skipAfterOf(b)}`);
-          }
+          a.push(...assetAttrs(b));
           if (Number(b.playoutLimit) > 0) a.push(`X-PLAYOUT-LIMIT=${Number(b.playoutLimit)}`);
           a.push(`X-RESUME-OFFSET=0`);
           // No JUMP here: hls.js would play the first break a seek passes. The page
@@ -393,7 +484,7 @@
         const firstInf = lines.findIndex((l) => l.startsWith("#EXTINF"));
         if (firstInf < 0) return lines.join("\n");
         let duration = 0;
-        lines.forEach((l) => { const m = /^#EXTINF:([\d.]+)/.exec(l); if (m) duration += parseFloat(m[1]); });
+        lines.forEach((l) => { const m = /^#EXTINF:([\d.]+)/.exec(l); if (m) duration += Number.parseFloat(m[1]); });
         const out = lines.slice(0, firstInf);
         const pdt = lines.find((l) => l.startsWith("#EXT-X-PROGRAM-DATE-TIME:"));
         const base = pdt ? new Date(pdt.slice("#EXT-X-PROGRAM-DATE-TIME:".length)) : BASE_DATE;
@@ -406,7 +497,7 @@
             showMsg("Midroll is after the end of the content",
               `Your stream is ${fmt(duration)} long, but a midroll is set at ${late.map((b) => b.time + " s").join(", ")}. Pick a time up to ${Math.max(1, Math.ceil(duration) - 1)} s in step 2, then press Load & play.`);
           }, 0);
-          log("qa", "midroll past content end", `${late.map((b) => b.time + " s").join(", ")} >= ${duration.toFixed(1)} s`, true);
+          log("qa", "midroll past content end", `${late.map((b) => b.time + " s").join(", ")} >= ${duration.toFixed(1)} s`);
           return lines.join("\n");
         }
         const injected = daterangeLines(duration, base);
@@ -481,8 +572,8 @@
         });
       }
       const origFetch = window.fetch.bind(window);
-      window.fetch = (u, o) => { try { const b = JSON.parse(o?.body); if (Array.isArray(b?.events)) recordRows(b.events); } catch (_) {} return origFetch(u, o); };
-      if (navigator.sendBeacon) { const ob = navigator.sendBeacon.bind(navigator); navigator.sendBeacon = (u, d) => { try { const b = JSON.parse(d); if (Array.isArray(b?.events)) recordRows(b.events); } catch (_) {} return ob(u, d); }; }
+      window.fetch = (u, o) => { try { const b = JSON.parse(o?.body); if (Array.isArray(b?.events)) recordRows(b.events); } catch (_) { /* Body is not JSON, so it carries no rows to record. */ } return origFetch(u, o); };
+      if (navigator.sendBeacon) { const ob = navigator.sendBeacon.bind(navigator); navigator.sendBeacon = (u, d) => { try { const b = JSON.parse(d); if (Array.isArray(b?.events)) recordRows(b.events); } catch (_) { /* Body is not JSON, so it carries no rows to record. */ } return ob(u, d); }; }
 
       // Dispatches: what the player integration hands the SDK, as it happens
       const od = window.fastpixMetrix.dispatch.bind(window.fastpixMetrix);
@@ -516,8 +607,8 @@
       // While an ad is on screen the content controls are hidden (no seeking past the
       // ad). The ad bar has the same play / pause icon, and a click on the picture
       // pauses or plays it too: the ad plays through the same element.
-      const PLAY_ICON = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
-      const PAUSE_ICON = '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>';
+      const PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+      const PAUSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>';
       const syncAdPlay = () => { const st = String(!video.paused); if (adPlay.dataset.state !== st) { adPlay.dataset.state = st; adPlay.innerHTML = video.paused ? PLAY_ICON : PAUSE_ICON; } };
       const seekBtns = [...document.querySelectorAll(".seekbtn")];
       const showSeek = (on) => seekBtns.forEach((b) => { b.style.display = on ? "inline-block" : "none"; });
@@ -573,7 +664,7 @@
         const playing = !video.paused;
         if (pcPlay.dataset.state !== String(playing)) {
           pcPlay.dataset.state = String(playing);
-          pcPlay.innerHTML = playing ? '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+          pcPlay.innerHTML = playing ? PAUSE_ICON : PLAY_ICON;
         }
         pcMute.style.opacity = video.muted ? ".5" : "1";
         const marks = (hls?.interstitialsManager?.schedule ?? []).filter((it) => it.event && !it.event.cue?.pre && !it.event.cue?.post && !it.event.hasPlayed);
@@ -586,7 +677,15 @@
       }
       setInterval(renderSeekBar, 250);
       const stage = document.querySelector(".stage"), pcPlay = $("pc-play"), pcMute = $("pc-mute");
-      const togglePlay = () => { if (!hls) return; video.paused ? video.play() : video.pause(); if (inBreak) syncAdPlay(); };
+      const togglePlay = () => {
+        if (!hls) {
+          return;
+        }
+        video.paused ? video.play() : video.pause();
+        if (inBreak) {
+          syncAdPlay();
+        }
+      };
       pcPlay.onclick = togglePlay;
       pcMute.onclick = () => { video.muted = !video.muted; };
       $("pc-fs").onclick = () => { document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen?.(); };
@@ -596,8 +695,21 @@
       let touchTimer = null;
       stage.addEventListener("touchstart", () => { stage.classList.add("touched"); clearTimeout(touchTimer); touchTimer = setTimeout(() => stage.classList.remove("touched"), 3000); }, { passive: true });
       const fracAt = (e) => { const r = cbar.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
-      cbar.addEventListener("pointerdown", (e) => { if (inBreak || !hls) return; cbar.setPointerCapture(e.pointerId); cbarDrag = fracAt(e); renderSeekBar(); });
-      cbar.addEventListener("pointermove", (e) => { if (cbarDrag === null) return; cbarDrag = fracAt(e); renderSeekBar(); });
+      cbar.addEventListener("pointerdown", (e) => {
+        if (inBreak || !hls) {
+          return;
+        }
+        cbar.setPointerCapture(e.pointerId);
+        cbarDrag = fracAt(e);
+        renderSeekBar();
+      });
+      cbar.addEventListener("pointermove", (e) => {
+        if (cbarDrag === null) {
+          return;
+        }
+        cbarDrag = fracAt(e);
+        renderSeekBar();
+      });
       // One seek, on release: dragging this bar never seeks along the way
       cbar.addEventListener("pointerup", (e) => {
         if (cbarDrag === null) return;
@@ -609,15 +721,15 @@
       function start() {
         resumeAt = null; pageResumeTo = null; lastSeek = null; endedBreaks.clear();
         teardown();
-        if (!window.Hls || !Hls.isSupported()) { log("hls", "hls.js not supported here", "", true); return; }
+        if (!window.Hls || !Hls.isSupported()) { log("hls", "hls.js not supported here", ""); return; }
         const src = $("content-url").value.trim();
         if (!src) {
           showMsg("Stream URL is missing", "The .m3u8 is not configured. Paste your stream URL in step 1, then press Load & play.");
-          log("hls", "no content URL", "", true); return;
+          log("hls", "no content URL", ""); return;
         }
         if (!/^https?:\/\//i.test(src)) {
           showMsg("This is not a stream URL", "Paste a full https:// address of an HLS stream (.m3u8).");
-          log("hls", "bad content URL", src, true); return;
+          log("hls", "bad content URL", src); return;
         }
         hideMsg();
         log("hls", "loading", src);
@@ -633,13 +745,18 @@
           // hls.js starts it anyway (the content was put back on its start
           // before hls.js dropped it), end it at once instead of looping.
           if (ev?.identifier && endedBreaks.has(ev.identifier)) {
-            log("qa", "repeat break stopped", `${ev.identifier} already ended; skipping it instead of playing it again`, true);
+            log("qa", "repeat break stopped", `${ev.identifier} already ended; skipping it instead of playing it again`);
             setTimeout(() => hls?.interstitialsManager?.skip(), 0);
-            return;
           }
         });
         on("ASSET_LIST_LOADING", (_e, d) => log("hls", "ASSET_LIST_LOADING", d?.event?.identifier));
-        on("ASSET_LIST_LOADED", (_e, d) => { const o = d?.assetListResponse?.["SKIP-CONTROL"]?.OFFSET; if (typeof o === "number") skipOffsets[d.event.identifier] = o; log("hls", "ASSET_LIST_LOADED", `${d?.assetListResponse?.ASSETS?.length ?? 0} asset(s)`); });
+        on("ASSET_LIST_LOADED", (_e, d) => {
+          const o = d?.assetListResponse?.["SKIP-CONTROL"]?.OFFSET;
+          if (typeof o === "number") {
+            skipOffsets[d.event.identifier] = o;
+          }
+          log("hls", "ASSET_LIST_LOADED", `${d?.assetListResponse?.ASSETS?.length ?? 0} asset(s)`);
+        });
         on("INTERSTITIAL_ASSET_STARTED", (_e, d) => {
           asset = { id: d?.asset?.identifier, player: d?.player, index: d?.assetListIndex ?? 0, total: d?.event?.assetList?.length ?? 1 };
           log("hls", "INTERSTITIAL_ASSET_STARTED", `index ${d?.assetListIndex}`);
@@ -653,7 +770,7 @@
           tick(); skipTimer = setInterval(tick, 250);
         });
         on("INTERSTITIAL_ASSET_ENDED", () => { asset = null; log("hls", "INTERSTITIAL_ASSET_ENDED", ""); });
-        on("INTERSTITIAL_ASSET_ERROR", (_e, d) => log("hls", "INTERSTITIAL_ASSET_ERROR", `${d?.details ?? ""} ${d?.error?.message ?? ""}`, true));
+        on("INTERSTITIAL_ASSET_ERROR", (_e, d) => log("hls", "INTERSTITIAL_ASSET_ERROR", `${d?.details ?? ""} ${d?.error?.message ?? ""}`));
         // A postroll never resumes the content, so the overlay is also taken down when the last break ends
         const endBreakUi = () => { inBreak = false; asset = null; clearInterval(skipTimer); skipBtn.style.display = "none"; clickBtn.style.display = "none"; leaveAdUi(); };
         let primaryResumedAt = 0;
@@ -672,7 +789,7 @@
             if (!hls || primaryResumedAt >= endedAt) return;
             // Just past the break's start, never on it: landing exactly on the
             // start made hls.js open the same break again, over and over.
-            const t = resumeAt ?? (ev.startTime ?? 0) + (ev.resumeOffset > 0 ? ev.resumeOffset : 0) + 0.25;
+            const t = resumeAt ?? (ev.startTime ?? 0) + Math.max(ev.resumeOffset || 0, 0) + 0.25;
             resumeAt = null;
             endBreakUi();
             log("qa", "content resumed by the page", `hls.js did not return to the content after ${ev.identifier}; continuing at ${fmt(t)}`);
@@ -687,7 +804,7 @@
         });
         on("ERROR", (_e, d) => {
           if (!d?.fatal) return;
-          log("hls", "ERROR", `${d.type} ${d.details}`, true);
+          log("hls", "ERROR", `${d.type} ${d.details}`);
           if (/manifest/i.test(d.details || "")) showMsg("Could not load this stream", "Check that the .m3u8 URL is correct and allows cross-origin requests (CORS).");
         });
 
