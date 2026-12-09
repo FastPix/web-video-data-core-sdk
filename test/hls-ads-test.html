@@ -98,7 +98,7 @@
   <body>
     <header>
       <h1>Ad events — hls.js + FastPix Data</h1>
-      <p>Paste your stream, schedule the ads, press Load &amp; play. The rows the SDK sends appear on the right (and in the console as <code>[fp-qa]</code>).</p>
+      <p>Paste your stream and workspace ID, schedule the ads, press Load &amp; play. The rows the SDK sends appear on the right (and in the console as <code>[fp-qa]</code>).</p>
     </header>
 
     <main>
@@ -106,6 +106,7 @@
         <section class="step">
           <h2>1 · Your stream</h2>
           <input id="content-url" type="text" inputmode="url" aria-label="Stream URL" style="width:100%" placeholder="Paste your stream URL, e.g. https://stream.fastpix.com/…/playlist.m3u8" />
+          <input id="workspace-id" type="text" inputmode="numeric" autocomplete="off" aria-label="Workspace ID" style="width:100%;margin-top:.5rem" placeholder="Provide your Workspace key Here.." />
         </section>
 
         <section class="step">
@@ -247,6 +248,7 @@
       const showMsg = (title, text) => { document.getElementById("pmsg-title").textContent = title; document.getElementById("pmsg-text").textContent = text; document.getElementById("pmsg").classList.add("on"); };
       const hideMsg = () => document.getElementById("pmsg").classList.remove("on");
       const $ = (id) => document.getElementById(id);
+      $("workspace-id").addEventListener("input", hideMsg);
       $("content-url").addEventListener("input", () => { hideMsg(); if (lastContentDuration) { lastContentDuration = 0; renderBreaks(); } });
       $("btn-add").onclick = () => { breaks.push(mk()); renderBreaks(); };
 
@@ -731,8 +733,14 @@
           showMsg("This is not a stream URL", "Paste a full https:// address of an HLS stream (.m3u8).");
           log("hls", "bad content URL", src); return;
         }
+        const workspaceId = $("workspace-id").value.trim();
+        if (!workspaceId) {
+          showMsg("Workspace key is missing", "Provide your workspace key in step 1 so the events go to your workspace, then press Load & play.");
+          log("hls", "no workspace ID", ""); return;
+        }
+        try { localStorage.setItem("fp-qa-workspace", workspaceId); } catch {}
         hideMsg();
-        log("hls", "loading", src);
+        log("hls", "loading", `${src} (workspace ${workspaceId})`);
 
         hls = new Hls({ pLoader: makeLoaderClass() });
         const E = Hls.Events, on = (k, fn) => E[k] && hls.on(E[k], fn);
@@ -896,8 +904,13 @@
           dragUnhook = () => { clearTimeout(dragSettle); video.removeEventListener("seeking", onSeek); video.removeEventListener("timeupdate", onTime); };
         }
         window.fastpixMetrix.tracker(video, {
-          debug: true, configDomain: "anlytix.app", hlsjs: hls, Hls: Hls,
-          data: { workspace_id: "1223116046878850891", player_name: "HTML5 HLS.js Player (QA ad page)", player_init_time: window.fastpixMetrix.utilityMethods.now(), video_title: "Fastpix-Video", video_id: "ad-events" },
+          debug: true, 
+          // configDomain: "anlytix.app", 
+          hlsjs: hls, Hls: Hls,
+          data: 
+          { 
+            workspace_id: workspaceId, player_name: "HTML5 HLS.js Player (QA ad page)", player_init_time: window.fastpixMetrix.utilityMethods.now(), video_title: "Fastpix-Video", video_id: "ad-events"
+          },
         });
         showSeek(true);
         video.play().catch(() => log("hls", "press play on the video", "the browser blocked autoplay"));
@@ -929,10 +942,13 @@
       adPlay.onclick = (e) => { e.stopPropagation(); video.paused ? video.play() : video.pause(); syncAdPlay(); };
       clickBtn.onclick = () => video.fp?.dispatch("adclick");
 
-      // Deep links: ?scenario=mid-pod&content=apple&autoplay=1
+      // Deep links: ?scenario=mid-pod&content=apple&workspace=<id>&autoplay=1
       const q = new URLSearchParams(location.search);
       const qsrc = q.get("src") || CONTENT[q.get("content")];
       if (qsrc) $("content-url").value = qsrc;
+      let savedWorkspace = null;
+      try { savedWorkspace = localStorage.getItem("fp-qa-workspace"); } catch {}
+      $("workspace-id").value = q.get("workspace") || savedWorkspace || "";
       breaks = [mk()];
       renderBreaks();
       // ?ad=fastpix swaps every creative in the scenario for that one (useful where the Apple
