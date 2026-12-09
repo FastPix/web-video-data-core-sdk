@@ -619,7 +619,8 @@ export const setupHlsMonitoring = (
     const raw =
       breakEvent?.assetListResponse?.["SKIP-CONTROL"]?.OFFSET ??
       breakEvent?.dateRange?.attr?.["X-SKIP-CONTROL-OFFSET"];
-    const seconds = raw === undefined || raw === null ? NaN : Number(raw);
+    const seconds =
+      raw === undefined || raw === null ? Number.NaN : Number(raw);
     return Number.isFinite(seconds) && seconds >= 0
       ? toMilliseconds(seconds)
       : undefined;

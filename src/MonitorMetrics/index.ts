@@ -518,99 +518,93 @@ function nucleusState(
     this.lastCheckedEventTime = currentTime;
   };
 
-  // Events dropped whole - no row, no counter, no listener - because they
-  // repeat one already handled. Each check also records the state that makes
-  // the next occurrence a repeat, so this must run exactly once per dispatch.
-  const isRepeatEvent = (
-    name: string,
-    eventData: ActionableDataTypes,
-  ): boolean => {
-    // One loadstart per view. The browser raises it every time the element is
-    // given a new source, and hls.js plays interstitials by swapping the
-    // element between the content and each ad, so a view with four ads raised
-    // eight. Nothing reads the later ones; they only read as the video
-    // reloading and inflate view_event_count. Checked after the inactivity
-    // rollover, so the first loadstart of the new view is kept.
-    if (name === "loadstart") {
-      if (this.loadstartSent) {
-        return true;
-      }
-      this.loadstartSent = true;
-      return false;
-    }
-
-    // A rendition change to the rendition already playing. hls.js announces
-    // its current level again every time it swaps the element back from an ad
-    // to the content, so each break produced one. They counted as rendition
-    // changes, moved view_last_rendition_changed_time, and the one after a
-    // postroll carried the parked, backward playhead.
-    if (name === "variantChanged") {
-      const variant = eventData as any;
-      const key = [
-        variant?.video_source_bitrate,
-        variant?.video_source_width,
-        variant?.video_source_height,
-        variant?.video_source_codec,
-      ].join("|");
-      if (key === this.lastVariantKey) {
-        return true;
-      }
-      this.lastVariantKey = key;
-      return false;
-    }
-
-    // The handover back to the content after a break. hls.js swaps the
-    // element's source and then seeks to the resume point, and the element
-    // raises waiting and playing for each step, a millisecond or two apart.
-    // The viewer saw one resume: the first waiting and the first playing in
-    // the trailing window are the rows, the repeats are dropped whole. A wait
-    // that outlasts the window is still reported by the stall detector.
-    if (
-      (name === "waiting" || name === "playing") &&
-      this.adBreakActive === true &&
-      this.adBreakClosing === true
-    ) {
-      if (this.adHandoverSent?.has(name)) {
-        return true;
-      }
-      this.adHandoverSent?.add(name);
-    }
-
-    // A skip with no ad on screen. Nothing can be skipped: the ad already
-    // ended, or the break closed. Left through, it counted a second skip and
-    // set the outcome of an ad that had completed.
-    if (
-      name === "adskipped" &&
-      (this.adBreakActive !== true ||
-        this.adBreakClosing === true ||
-        this.adAssetStarted !== true)
-    ) {
+  // One loadstart per view. The browser raises it every time the element is
+  // given a new source, and hls.js plays interstitials by swapping the
+  // element between the content and each ad, so a view with four ads raised
+  // eight. Nothing reads the later ones; they only read as the video
+  // reloading and inflate view_event_count. Checked after the inactivity
+  // rollover, so the first loadstart of the new view is kept.
+  const isRepeatLoadstart = (): boolean => {
+    if (this.loadstartSent) {
       return true;
     }
+    this.loadstartSent = true;
+    return false;
+  };
 
-    // A skipped ad still ends. hls.js has no skip event: skip() raises the
-    // same asset-ended event as an ad that played out, and a wrapper may
-    // forward its engine's ended callback after its skipped one. The adskipped
-    // row is the terminal one, so the adended for that same ad is dropped
-    // whole - no row, no completion, no end credit to ad playing time.
-    if (name === "adended" && this.adSkippedAssetId !== undefined) {
-      const endedAssetId =
-        (eventData as any)?.view_ad_asset_id ??
-        this.adCurrentAssetId ??
-        "break";
-      if (endedAssetId === this.adSkippedAssetId) {
-        this.adSkippedAssetId = undefined;
-        return true;
-      }
+  // A rendition change to the rendition already playing. hls.js announces
+  // its current level again every time it swaps the element back from an ad
+  // to the content, so each break produced one. They counted as rendition
+  // changes, moved view_last_rendition_changed_time, and the one after a
+  // postroll carried the parked, backward playhead.
+  const isRepeatVariant = (eventData: ActionableDataTypes): boolean => {
+    const variant = eventData as any;
+    const key = [
+      variant?.video_source_bitrate,
+      variant?.video_source_width,
+      variant?.video_source_height,
+      variant?.video_source_codec,
+    ].join("|");
+    if (key === this.lastVariantKey) {
+      return true;
+    }
+    this.lastVariantKey = key;
+    return false;
+  };
+
+  // The handover back to the content after a break. hls.js swaps the
+  // element's source and then seeks to the resume point, and the element
+  // raises waiting and playing for each step, a millisecond or two apart.
+  // The viewer saw one resume: the first waiting and the first playing in
+  // the trailing window are the rows, the repeats are dropped whole. A wait
+  // that outlasts the window is still reported by the stall detector.
+  // The first one is recorded and not a repeat, so it goes on to the checks
+  // after this one.
+  const isRepeatAdHandover = (name: string): boolean => {
+    if (
+      (name !== "waiting" && name !== "playing") ||
+      this.adBreakActive !== true ||
+      this.adBreakClosing !== true
+    ) {
       return false;
     }
+    if (this.adHandoverSent?.has(name)) {
+      return true;
+    }
+    this.adHandoverSent?.add(name);
+    return false;
+  };
 
-    // One waiting per wait. The browser can raise it more than once before
-    // playback moves on - when hls.js swaps the element from an ad back to the
-    // content it fires once as the old source goes and again before the new
-    // one has a frame, milliseconds apart. Nothing internal reads waiting, so
-    // the repeats are dropped whole. A waiting hidden inside an ad break is
-    // not a row and does not arm this.
+  // A skip with no ad on screen. Nothing can be skipped: the ad already
+  // ended, or the break closed. Left through, it counted a second skip and
+  // set the outcome of an ad that had completed.
+  const isSkipWithNoAd = (): boolean =>
+    this.adBreakActive !== true ||
+    this.adBreakClosing === true ||
+    this.adAssetStarted !== true;
+
+  // A skipped ad still ends. hls.js has no skip event: skip() raises the
+  // same asset-ended event as an ad that played out, and a wrapper may
+  // forward its engine's ended callback after its skipped one. The adskipped
+  // row is the terminal one, so the adended for that same ad is dropped
+  // whole - no row, no completion, no end credit to ad playing time.
+  const isEndedOfSkippedAd = (eventData: ActionableDataTypes): boolean => {
+    const endedAssetId =
+      (eventData as any)?.view_ad_asset_id ?? this.adCurrentAssetId ?? "break";
+    if (endedAssetId === this.adSkippedAssetId) {
+      this.adSkippedAssetId = undefined;
+      return true;
+    }
+    return false;
+  };
+
+  // One waiting per wait. The browser can raise it more than once before
+  // playback moves on - when hls.js swaps the element from an ad back to the
+  // content it fires once as the old source goes and again before the new
+  // one has a frame, milliseconds apart. Nothing internal reads waiting, so
+  // the repeats are dropped whole. A waiting hidden inside an ad break is
+  // not a row and does not arm this.
+  const isRepeatWaiting = (name: string): boolean => {
     if (name === "waiting" && !hiddenByAdBreak(name)) {
       if (this.waitingReported) {
         return true;
@@ -622,9 +616,37 @@ function nucleusState(
     return false;
   };
 
-  this.dispatch = (name: string, eventData: ActionableDataTypes) => {
-    // Internal to the stall detector's buffered: read by the row, never sent
-    // as view data.
+  // Events dropped whole - no row, no counter, no listener - because they
+  // repeat one already handled. Each check also records the state that makes
+  // the next occurrence a repeat, so this must run exactly once per dispatch.
+  const isRepeatEvent = (
+    name: string,
+    eventData: ActionableDataTypes,
+  ): boolean => {
+    if (name === "loadstart") {
+      return isRepeatLoadstart();
+    }
+    if (name === "variantChanged") {
+      return isRepeatVariant(eventData);
+    }
+    if (isRepeatAdHandover(name)) {
+      return true;
+    }
+    if (name === "adskipped" && isSkipWithNoAd()) {
+      return true;
+    }
+    // Decided here either way: an adended does not reach the waiting check.
+    if (name === "adended" && this.adSkippedAssetId !== undefined) {
+      return isEndedOfSkippedAd(eventData);
+    }
+    return isRepeatWaiting(name);
+  };
+
+  // Internal to the stall detector's buffered: read by the row, never sent
+  // as view data.
+  const takeStallPosition = (
+    eventData: ActionableDataTypes,
+  ): ActionableDataTypes => {
     this.stallPosition = undefined;
     if (
       eventData &&
@@ -633,27 +655,33 @@ function nucleusState(
     ) {
       const { stall_position, ...rest } = eventData as any;
       this.stallPosition = stall_position;
-      eventData = rest;
+      return rest;
     }
-    // The stall detector speaks in buffering and buffered. Inside a break the
-    // element is playing the ad, so the stall is the ad's and its rows are
-    // named for it. The end of that stall is adbuffered even when the break
-    // has closed in between, so the pair always matches and the processor
-    // credits one bucket for the whole stall.
+    return eventData;
+  };
+
+  // The stall detector speaks in buffering and buffered. Inside a break the
+  // element is playing the ad, so the stall is the ad's and its rows are
+  // named for it. The end of that stall is adbuffered even when the break
+  // has closed in between, so the pair always matches and the processor
+  // credits one bucket for the whole stall.
+  const nameStallForAd = (name: string): string => {
     if (name === "buffering") {
       this.adStallOpen =
         this.adBreakActive === true && this.adBreakClosing !== true;
-      if (this.adStallOpen) {
-        name = "adbuffering";
-      }
-    } else if (name === "buffered" && this.adStallOpen) {
-      this.adStallOpen = false;
-      name = "adbuffered";
+      return this.adStallOpen ? "adbuffering" : name;
     }
+    if (name === "buffered" && this.adStallOpen) {
+      this.adStallOpen = false;
+      return "adbuffered";
+    }
+    return name;
+  };
 
-    // A stall that is still open when its ad is skipped, ends or the break
-    // closes ends there. Left to the detector, its adbuffered came after the
-    // next ad's adplay, or after adbreakend and the content's waiting.
+  // A stall that is still open when its ad is skipped, ends or the break
+  // closes ends there. Left to the detector, its adbuffered came after the
+  // next ad's adplay, or after adbreakend and the content's waiting.
+  const endAdStallAt = (name: string): void => {
     if (
       this.adStallOpen &&
       (name === "adskipped" || name === "adended" || name === "adbreakend") &&
@@ -661,6 +689,59 @@ function nucleusState(
     ) {
       this.eventWaiting.handleBufferingEnd({ viewer_timestamp: Date.now() });
     }
+  };
+
+  // Chrome's own seek bar pauses the video as the viewer clicks it and plays
+  // it again on release: pause, seeking, play, waiting, seeked. That pause
+  // and play are the bar, not the viewer; they added a play to
+  // view_played_count and a few milliseconds of paused time to every click.
+  // The pause is the one raised with the element already mid-seek, and the
+  // play is the next one while that is held. If no play comes, the video
+  // stayed paused and the pause is sent at the seeked after all.
+  // True when the event is the bar's and is dropped.
+  const isSeekBarPlayPause = (name: string): boolean => {
+    const inAdPlayback =
+      this.adBreakActive === true && this.adBreakClosing !== true;
+    if (name === "pause" && !inAdPlayback && this.fetchSeeking?.() === true) {
+      this.seekBarPauseHeld = true;
+      return true;
+    }
+    if (name === "play" && this.seekBarPauseHeld === true) {
+      this.seekBarPauseHeld = false;
+      return true;
+    }
+    if (name === "seeked" && this.seekBarPauseHeld === true) {
+      this.seekBarPauseHeld = false;
+      this.dispatch("pause", {});
+    }
+    return false;
+  };
+
+  const beginViewOnFirstPlay = (name: string, currentTime: number): void => {
+    if (name === "play" && this.data.view_start === void 0) {
+      const viewBeginData = {
+        view_start: this.fp.utilityMethods.now(),
+      };
+      Object.assign(this.data, viewBeginData);
+      eventEmitter.emit("viewBegin", viewBeginData);
+      this.lastCheckedEventTime = currentTime;
+    }
+  };
+
+  // Only the ended that is a row: hls.js raises one when it swaps the
+  // element at a break, and that one is hidden and ends nothing.
+  const markContentEnded = (name: string): void => {
+    if (name === "ended" && !hiddenByAdBreak(name)) {
+      this.contentEnded = true;
+    } else if (name === "play") {
+      this.contentEnded = false;
+    }
+  };
+
+  this.dispatch = (name: string, eventData: ActionableDataTypes) => {
+    eventData = takeStallPosition(eventData);
+    name = nameStallForAd(name);
+    endAdStallAt(name);
 
     if (isAdEventName(name)) {
       eventData = sanitizeAdPayload(eventData);
@@ -677,26 +758,8 @@ function nucleusState(
       return;
     }
 
-    // Chrome's own seek bar pauses the video as the viewer clicks it and plays
-    // it again on release: pause, seeking, play, waiting, seeked. That pause
-    // and play are the bar, not the viewer; they added a play to
-    // view_played_count and a few milliseconds of paused time to every click.
-    // The pause is the one raised with the element already mid-seek, and the
-    // play is the next one while that is held. If no play comes, the video
-    // stayed paused and the pause is sent at the seeked after all.
-    const inAdPlayback =
-      this.adBreakActive === true && this.adBreakClosing !== true;
-    if (name === "pause" && !inAdPlayback && this.fetchSeeking?.() === true) {
-      this.seekBarPauseHeld = true;
+    if (isSeekBarPlayPause(name)) {
       return;
-    }
-    if (name === "play" && this.seekBarPauseHeld === true) {
-      this.seekBarPauseHeld = false;
-      return;
-    }
-    if (name === "seeked" && this.seekBarPauseHeld === true) {
-      this.seekBarPauseHeld = false;
-      this.dispatch("pause", {});
     }
 
     // The seeked of the content being put back at the resume point after a
@@ -709,14 +772,7 @@ function nucleusState(
       return;
     }
 
-    if (name === "play" && this.data.view_start === void 0) {
-      const viewBeginData = {
-        view_start: this.fp.utilityMethods.now(),
-      };
-      Object.assign(this.data, viewBeginData);
-      eventEmitter.emit("viewBegin", viewBeginData);
-      this.lastCheckedEventTime = currentTime;
-    }
+    beginViewOnFirstPlay(name, currentTime);
 
     // variantChanged is not a mapped event (its own listener builds the row),
     // but the render quality sampler closes a stretch on it and needs the
@@ -741,13 +797,7 @@ function nucleusState(
     eventEmitter.emit(name, eventPayload);
     this.lastCheckedEventTime = currentTime;
 
-    // Only the ended that is a row: hls.js raises one when it swaps the
-    // element at a break, and that one is hidden and ends nothing.
-    if (name === "ended" && !hiddenByAdBreak(name)) {
-      this.contentEnded = true;
-    } else if (name === "play") {
-      this.contentEnded = false;
-    }
+    markContentEnded(name);
   };
 
   this.playerDestroyed = void 0;

@@ -70,7 +70,7 @@ const measureProgramDateTime = function (
   hlstag: any,
   dashTag: any,
 ): number | undefined {
-  if (hlstag && hlstag.interstitialsManager?.playingItem?.event) {
+  if (hlstag?.interstitialsManager?.playingItem?.event) {
     return lastContentDates.get(hlstag);
   }
 
