@@ -39,7 +39,9 @@ export default function App() {
         controls
         playsInline
         style={{ width: "100%", background: "#000", borderRadius: 8 }}
-      />
+      >
+        <track kind="captions" />
+      </video>
     </main>
   );
 }

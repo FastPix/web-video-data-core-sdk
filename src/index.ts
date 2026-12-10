@@ -14,6 +14,13 @@ import { nucleusState } from "./MonitorMetrics/index";
 import { setupHlsMonitoring } from "./StreamMonitoring/HlsMonitoring";
 import { setupDashMonitoring } from "./StreamMonitoring/DashMonitoring";
 
+// Replaced at build time with package.json's version (tsup.config.ts). It was
+// a hardcoded "1.0.5", so every build reported the same version and a view
+// could not be traced to the build that sent it.
+declare const __SDK_VERSION__: string;
+const SDK_VERSION: string =
+  typeof __SDK_VERSION__ === "string" ? __SDK_VERSION__ : "";
+
 const contextState: Record<string, string> = {};
 const html5VideoEvents: string[] = [
   "loadstart",
@@ -53,14 +60,28 @@ const identifyActiveTextTrack = function (
 
 // Maps the playhead to wall-clock time for live and DVR streams. hls.js exposes
 // it once the manifest carries EXT-X-PROGRAM-DATE-TIME; dash.js reports seconds.
+// The last content date per player. While an HLS interstitial holds the
+// element, hls.js still works the date out from the element's clock - the
+// ad's, a few seconds in - against the content's segment, and reports the
+// stream's base date (QA: 2026-01-01T00:00:00Z on the post-roll rows, the
+// view's last value). The content's date stands still during an ad.
+const lastContentDates = new WeakMap<object, number>();
 const measureProgramDateTime = function (
   hlstag: any,
   dashTag: any,
 ): number | undefined {
+  if (hlstag?.interstitialsManager?.playingItem?.event) {
+    return lastContentDates.get(hlstag);
+  }
+
   const hlsPlayingDate = hlstag?.playingDate;
 
   if (hlsPlayingDate instanceof Date) {
-    return hlsPlayingDate.getTime();
+    const date = hlsPlayingDate.getTime();
+    if (Number.isFinite(date)) {
+      lastContentDates.set(hlstag, date);
+    }
+    return date;
   }
 
   if (typeof dashTag?.timeAsUTC === "function") {
@@ -70,6 +91,62 @@ const measureProgramDateTime = function (
       return Math.floor(1e3 * dashSeconds);
     }
   }
+};
+
+// The content reached its end with a postroll still to play. Normally hls.js
+// moves to the postroll a frame before the end and the element never ends on
+// its own; a seek that lands on the very end beats it, and the element raised
+// pause and ended before the postroll - then the postroll's own ended
+// followed, two endings for one view (QA, seek 1:39 to 1:40 on slow 4G).
+// The view ends once, after the postroll.
+const postrollStillToPlay = function (
+  media: HTMLVideoElement,
+  hlstag: any,
+): boolean {
+  const manager = hlstag?.interstitialsManager;
+  const schedule = manager?.schedule;
+  if (!Array.isArray(schedule) || manager?.playingItem?.event) {
+    return false;
+  }
+  const atEnd =
+    media.ended ||
+    (Number.isFinite(media.duration) &&
+      media.duration > 0 &&
+      media.currentTime >= media.duration - 0.5);
+  if (!atEnd) {
+    return false;
+  }
+  return schedule.some(
+    (item: any) =>
+      item?.event?.cue?.post === true && item?.event?.hasPlayed !== true,
+  );
+};
+
+// The content's own length in ms. During an HLS interstitial the element is
+// playing the ad, so its duration is the ad's: a view that ended in a postroll
+// reported the last ad's length (15,014 for a 15 s ad) as the video's. hls.js
+// keeps the primary timeline's duration separately; without it, the last
+// content value is repeated while an ad holds the element. Never undefined
+// there: view data reads a missing duration as a live stream.
+const lastContentDurations = new WeakMap<HTMLVideoElement, number>();
+const measureContentDuration = function (
+  media: HTMLVideoElement,
+  hlstag: any,
+): number | undefined {
+  const manager = hlstag?.interstitialsManager;
+  const primary = Number(manager?.primary?.duration);
+  let duration: number | undefined;
+  if (Number.isFinite(primary) && primary > 0) {
+    duration = Math.floor(1e3 * primary);
+  } else if (manager?.playingItem?.event) {
+    return lastContentDurations.get(media) ?? Math.floor(1e3 * media.duration);
+  } else {
+    duration = Math.floor(1e3 * media.duration);
+  }
+  if (Number.isFinite(duration) && duration > 0) {
+    lastContentDurations.set(media, duration);
+  }
+  return duration;
 };
 
 // Returns forward buffer in ms, measured from the range holding the playhead
@@ -192,7 +269,7 @@ const fastpixMetrix = {
       player_software_name: playerConfig.name,
       player_software_version: playerConfig.version,
       player_fastpix_sdk_name: playerConfig.sdk,
-      player_fastpix_sdk_version: "1.0.5",
+      player_fastpix_sdk_version: SDK_VERSION,
       ...userData.data,
     };
 
@@ -233,7 +310,62 @@ const fastpixMetrix = {
       .defaultPlaybackRate;
 
     userData.fetchPlayheadTime = function () {
+      // During an HLS interstitial the ad plays through this same element, so
+      // currentTime is the ad's own position, not the content's, and for a
+      // moment after the break it is zero while hls.js re-attaches the content.
+      // The interstitials manager keeps the primary (content) timeline
+      // separately and it is the content position at all times, so it is
+      // preferred whenever hls.js exposes it.
+      // Outside a break the element itself is the content, and its clock is
+      // exact; the manager's primary time trails a seek until hls.js handles
+      // it. QA's seek from 0:57 to 1:34 loaded in 0.1 s and its seeked and
+      // playing went out at 0:57. So the element is read whenever no
+      // interstitial is playing and it has the content loaded (readyState is
+      // 0 while hls.js re-attaches the content after a break).
+      const media = videoContainer as HTMLVideoElement;
+      const manager = hlstag?.interstitialsManager;
+      const interstitialPlaying = Boolean(manager?.playingItem?.event);
+      if (manager && !interstitialPlaying && media.readyState >= 1) {
+        return Math.floor(1e3 * media.currentTime);
+      }
+      const primaryTime = manager?.primary?.currentTime;
+      if (typeof primaryTime === "number" && Number.isFinite(primaryTime)) {
+        return Math.floor(1e3 * primaryTime);
+      }
+      return Math.floor(1e3 * media.currentTime);
+    };
+
+    // What the element itself is playing right now, ad or content. The stall
+    // detector needs this one: during an interstitial the content position
+    // above stands still by design, and reading it as "playback is stuck"
+    // reported every ad as one long rebuffer.
+    userData.fetchMediaTime = function () {
       return Math.floor(1e3 * (videoContainer as HTMLVideoElement).currentTime);
+    };
+
+    // Whether the element is mid-seek. Chrome moves currentTime to a clicked
+    // position at once and raises pause and timeupdate before the seeking, so
+    // those rows read the destination as the place the viewer paused at.
+    userData.fetchSeeking = function (): boolean {
+      return (videoContainer as HTMLVideoElement).seeking === true;
+    };
+
+    // Whether the engine itself still considers a break open. The idle
+    // watchdog asks this before closing a break on its own: an ad stalled on a
+    // slow network can go 30 s without a signal while hls.js is still inside
+    // it, and closing then turns the rest of the ad into content rows.
+    // undefined where the player has no such notion, and the watchdog is then
+    // on its own as before.
+    userData.fetchAdBreakOpen = function (): boolean | undefined {
+      const manager = hlstag?.interstitialsManager;
+      if (!manager) {
+        return undefined;
+      }
+      // The schedule's items include the content itself, so a bare
+      // playingItem means nothing; an interstitial item carries its event.
+      // bufferingItem is not consulted: hls.js pre-buffers the next break
+      // while content plays, which would read as "in a break" too early.
+      return !!(manager.playingItem?.event || manager.playingAsset);
     };
 
     userData.fetchStateData = function () {
@@ -303,8 +435,9 @@ const fastpixMetrix = {
         video_source_hostname: getHostName(
           hlsurl ?? dashUrl ?? (videoContainer as HTMLVideoElement).currentSrc,
         ),
-        video_source_duration: Math.floor(
-          1e3 * (videoContainer as HTMLVideoElement).duration,
+        video_source_duration: measureContentDuration(
+          videoContainer as HTMLVideoElement,
+          hlstag,
         ),
         video_source_buffer_length: measureBufferLength(
           videoContainer as HTMLVideoElement,
@@ -382,15 +515,20 @@ const fastpixMetrix = {
             ) {
               return;
             }
-            browserObj.player_error_code = (
-              videoContainer as HTMLVideoElement
-            ).error?.code;
+            browserObj.player_error_code = (videoContainer as HTMLVideoElement)
+              .error?.code;
             browserObj.player_error_message =
               browserErrors[(videoContainer as any).error?.code] ??
               (videoContainer as HTMLVideoElement).error?.message;
             // MEDIA_ERR_ABORTED is filtered out above, so whatever reaches this
             // point ended playback
             browserObj.player_error_severity = "fatal";
+          }
+          if (
+            (event === "pause" || event === "ended") &&
+            postrollStillToPlay(videoContainer as HTMLVideoElement, hlstag)
+          ) {
+            return;
           }
           this.dispatch(videoId, event, browserObj);
         };

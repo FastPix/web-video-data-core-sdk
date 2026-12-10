@@ -248,6 +248,26 @@ export const setupHlsMonitoring = (
     return "midroll";
   };
 
+  // Where a break sits on the content timeline, in seconds. A postroll's
+  // marker is the playlist's end, but the content stops where its last frame
+  // is - QA's 1:40.083 against a playlist end of 100.171 - and that is where
+  // the break opens and every row inside it reads. Once the content has
+  // reached it, the postroll is placed there; a request sent earlier for it
+  // keeps the marker.
+  const breakOffsetOf = (event: any): number | undefined => {
+    const marker = Number(event?.startOffset);
+    if (!Number.isFinite(marker)) {
+      return undefined;
+    }
+    if (event?.cue?.post !== true) {
+      return marker;
+    }
+    const reached = Number(hlstag?.interstitialsManager?.primary?.currentTime);
+    return Number.isFinite(reached) && reached > 0 && reached >= marker - 1
+      ? Math.min(reached, marker)
+      : marker;
+  };
+
   const toMilliseconds = (seconds: any): number | undefined =>
     typeof seconds === "number" && Number.isFinite(seconds)
       ? Math.round(1e3 * seconds)
@@ -269,6 +289,65 @@ export const setupHlsMonitoring = (
       view_ad_break_id: breakId,
       view_ad_tag_url: tagUrl,
     });
+  };
+
+  // hls.js opens a preroll break and attaches its first ad as soon as it has
+  // parsed the manifest, which is before the viewer presses play - seconds
+  // before under autoplay, any length of time under click-to-play. Sent then,
+  // adbreakstart and adplay land ahead of viewBegin, and a viewer who waits on
+  // the poster longer than the break's idle watchdog has the break closed
+  // under them, so the ad that then plays is counted as content. Until the
+  // element has played once, those two opening events are held here and sent
+  // right after the first play. Any other ad event arriving first (the ad
+  // failed, the break ended) releases them ahead of itself, so order is kept.
+  const mediaElement = videoContainer as HTMLVideoElement;
+  let viewerHasPlayed =
+    mediaElement?.paused === false || (mediaElement?.played?.length ?? 0) > 0;
+  const heldAdEvents: Array<[string, any]> = [];
+
+  const releaseHeldAdEvents = () => {
+    while (heldAdEvents.length > 0) {
+      const [name, payload] = heldAdEvents.shift() as [string, any];
+      dispatchEvent(name, payload);
+    }
+  };
+
+  // The opening events of a preroll break, in the order hls.js raises them.
+  // adrequest/adresponse are held with adbreakstart so no row precedes
+  // viewBegin; the preroll latency fields are measured separately and keep
+  // their real timestamps.
+  const HELD_UNTIL_PLAY = new Set([
+    "adbreakstart",
+    "adrequest",
+    "adresponse",
+    "adplay",
+  ]);
+
+  // The postroll has closed and the content's ended is out. hls.js still
+  // reloads the postroll's asset list after that, which sent an adrequest and
+  // adresponse after ended for a break nobody would see. Nothing ad-related
+  // is reported again until the viewer plays.
+  let contentFinished = false;
+
+  const dispatchAdEvent = (name: string, payload: any) => {
+    if (contentFinished) {
+      return;
+    }
+    if (!viewerHasPlayed && HELD_UNTIL_PLAY.has(name)) {
+      heldAdEvents.push([name, payload]);
+      return;
+    }
+
+    releaseHeldAdEvents();
+    dispatchEvent(name, payload);
+  };
+
+  // Registered after the tracker's own play listener, so the play row and
+  // viewBegin are already out when the held events follow.
+  const handleFirstPlay = () => {
+    viewerHasPlayed = true;
+    contentFinished = false;
+    releaseHeldAdEvents();
   };
 
   // HLS Interstitials (hls.js 1.5+). Feature-gated on the event constants
@@ -294,18 +373,47 @@ export const setupHlsMonitoring = (
       // however the packager dated its marker - Apple's own sample stamps a
       // CUE="PRE" break at ten seconds, and startTime would report that. For
       // every other break the two are identical.
-      const timeOffset = toMilliseconds(event?.startOffset);
+      const timeOffset = toMilliseconds(breakOffsetOf(event));
 
       // A single asset gives its own URI; a pod names the list instead. Either
       // way this is the host actually serving ad media, which is what separates
       // an ad CDN problem from a content CDN problem.
       const assetUrl = event?.assetUrl ?? event?.assetListUrl;
 
-      dispatchEvent("adbreakstart", {
+      // A seek past an ad the viewer may not jump (X-RESTRICT="JUMP"): hls.js
+      // opens the break from inside its own handler for the element's seeking,
+      // before that seeking reaches the SDK. The element is still seeking now,
+      // so the viewer's seek is reported here, ahead of the break it caused;
+      // the element's own seeking that follows is the same seek.
+      if (
+        viewerHasPlayed &&
+        mediaElement?.seeking === true &&
+        position !== "preroll"
+      ) {
+        dispatchEvent("seeking", {});
+      }
+
+      // A break that was waiting on its asset list is started by hls.js from
+      // inside its own ASSET_LIST_LOADED handler, before this monitor's
+      // listener for that event runs. hls.js stores the response on the break
+      // first, so the answer goes out here, ahead of the row that opens the
+      // break, and the late ASSET_LIST_LOADED finds the request already closed.
+      if (event?.assetListResponse !== undefined) {
+        answerListRequest(event, event.assetListResponse?.ASSETS);
+      }
+
+      openBreakId = breakId ?? "break";
+      dispatchAdEvent("adbreakstart", {
         view_ad_break_id: breakId,
         view_ad_break_position: position,
         view_ad_duration: duration,
         view_ad_time_offset: timeOffset,
+        // The break's own position. Read live, a break opened by a jump to its
+        // start could read a hair under it (29,98 s for a 0:30 break) and show
+        // as 0:29. A postroll keeps the live read: it opens where content ended.
+        ...(position !== "postroll" && typeof timeOffset === "number"
+          ? { player_playhead_time: timeOffset }
+          : {}),
         view_ad_asset_hostname: assetUrl ? getHostName(assetUrl) : undefined,
         // Not a standard interstitial attribute. Present only when the SSAI
         // vendor writes it onto the EXT-X-DATERANGE.
@@ -318,8 +426,10 @@ export const setupHlsMonitoring = (
       // populates that property for those breaks too, so the condition never
       // held and no preroll ever reported a request time. Both paths now fire
       // and prerollDispatched keeps it to one per view.
+      // A single X-ASSET-URI is the ad's own stream, not an ad tag: no tag
+      // URL is reported for it, so a stream-URL preroll has no tag hostname.
       if (event?.cue?.pre) {
-        signalPrerollRequested(breakId, event?.assetUrl);
+        signalPrerollRequested(breakId, undefined);
       }
     },
   );
@@ -330,25 +440,192 @@ export const setupHlsMonitoring = (
   // to back, so nothing is lost by carrying it across.
   let settledBreakDuration: number | undefined;
 
+  // The break hls.js has opened and not yet resumed from. PRIMARY_RESUMED also
+  // fires when hls.js skips a break whose asset list failed to load ahead of
+  // time; with nothing open there is no adbreakend to send.
+  let openBreakId: string | undefined;
+
+  // One adbreakend per open break, whichever hls.js event says the break is
+  // over. The duration stashed by INTERSTITIAL_ENDED goes out on the row.
+  // A non-fatal ad error waiting to be judged. hls.js reports every failed
+  // or aborted segment request of an ad, retries it, and the ad usually plays
+  // on; reported at once, each retry was an adError row for an ad that then
+  // completed. Held here instead: dropped when the ad's own player loads a
+  // segment again (a retry succeeded) or the ad plays to its end; sent once
+  // when the next ad starts, the break closes, the monitor is torn down, or
+  // the ad has not recovered within the limit below. Playback alone is not
+  // recovery - the ad keeps playing from what it had buffered after the
+  // network is gone. Fatal errors go out at once.
+  let pendingAdError:
+    | {
+        payload: any;
+        timer: ReturnType<typeof setTimeout>;
+        stopWatching: () => void;
+      }
+    | undefined;
+  // How long the ad may go without a new load attempt before the error
+  // stands. Each attempt the ad's player starts restarts the wait, so a retry
+  // still crawling in on a slow network is not judged a failure; an ad whose
+  // player has stopped trying is not recovering, and nothing else may ever
+  // close it (the break stays open until the viewer gives up). 10 s was too
+  // short on 3G: one retry took 13.5 s, the error went out, and the ad then
+  // played to its end (QA views eec156da, 78a74429).
+  const AD_ERROR_RECOVERY_MS = 20000;
+  // Ads in the open break already reported as errored: retries of the same
+  // failure collapse into the one row.
+  const reportedErrorAssets = new Set<string>();
+
+  const sendAdError = (payload: any) => {
+    const key =
+      payload?.view_ad_asset_id ?? payload?.view_ad_break_id ?? "break";
+    if (reportedErrorAssets.has(key)) {
+      return;
+    }
+    reportedErrorAssets.add(key);
+    dispatchAdEvent("aderror", payload);
+  };
+
+  const dropPendingAdError = () => {
+    if (pendingAdError !== undefined) {
+      clearTimeout(pendingAdError.timer);
+      pendingAdError.stopWatching();
+      pendingAdError = undefined;
+    }
+  };
+
+  const flushPendingAdError = () => {
+    const pending = pendingAdError;
+    dropPendingAdError();
+    if (pending !== undefined) {
+      sendAdError(pending.payload);
+    }
+  };
+
+  const closeOpenBreak = () => {
+    flushPendingAdError();
+    reportedErrorAssets.clear();
+    activeAssetPlayer = undefined;
+
+    if (openBreakId === undefined) {
+      settledBreakDuration = undefined;
+      return;
+    }
+
+    openBreakId = undefined;
+    dispatchAdEvent("adbreakend", {
+      view_ad_duration: settledBreakDuration,
+    });
+    settledBreakDuration = undefined;
+  };
+
   const handleInterstitialEnded = guard(
     "interstitialEnded",
     (_event: any, data: any) => {
       const duration = data?.event?.duration;
       settledBreakDuration =
         duration > 0 ? toMilliseconds(duration) : undefined;
+
+      // After the last item in the schedule hls.js has no primary content to
+      // go back to, so PRIMARY_RESUMED never fires and the break would stay
+      // open until the watchdog or the end of the view closed it with the
+      // wrong reason. Close it here; a PRIMARY_RESUMED that does follow finds
+      // nothing open. A postroll also ends the content: hls.js moves to it a
+      // frame before the element reaches its end and leaves the element paused
+      // afterwards, so the element never raises ended on its own.
+      const items = data?.schedule;
+      const isLastItem =
+        Array.isArray(items) && data?.scheduleIndex === items.length - 1;
+      const isPostroll = data?.event?.cue?.post === true;
+      if (openBreakId !== undefined && (isPostroll || isLastItem)) {
+        closeOpenBreak();
+        if (isPostroll) {
+          dispatchEvent("ended", {});
+          contentFinished = true;
+        }
+      }
     },
   );
 
+  // The asset player hls.js attached for the ad in progress. The ad plays
+  // through the primary media element, whose timeupdate keeps firing, but its
+  // own position and duration live on this object; that is what the quartile
+  // check needs. Held from asset start to asset end or break end - not cleared
+  // on an asset error, because hls.js may retry and the same player carries on.
+  let activeAssetPlayer: any;
+
+  // The first candidate that is a positive number, or undefined when none is.
+  const firstPositive = (...candidates: any[]): number | undefined =>
+    candidates.find((candidate) => candidate > 0);
+
+  const handleAdProgressTick = () => {
+    const player = activeAssetPlayer;
+    if (!player) {
+      return;
+    }
+
+    const position = player.currentTime;
+    // The ad's own length. player.duration is already capped by the break's
+    // playout limit, which would make a cut ad look complete and move the
+    // quartiles onto the cut length; the asset item carries the real figure.
+    const duration = firstPositive(player.assetItem?.duration, player.duration);
+
+    if (duration === undefined || typeof position !== "number") {
+      return;
+    }
+
+    dispatchEvent("adprogress", { position, duration });
+  };
+
   const handleInterstitialsPrimaryResumed = guard("primaryResumed", () => {
-    dispatchEvent("adbreakend", {
-      view_ad_duration: settledBreakDuration,
-    });
-    settledBreakDuration = undefined;
+    closeOpenBreak();
   });
+
+  // The break's X-PLAYOUT-LIMIT will cut this ad short. hls.js ends a cut ad
+  // with the same asset-ended event as a natural end, and consumes its own
+  // PLAYOUT_LIMIT_REACHED before any later listener runs, so the cut has to
+  // be read from the schedule. Checked when the ad starts and again when it
+  // ends: a single-asset break learns the ad's length only once its playlist
+  // has loaded. Keyed by asset, so a repeat and a held adplay are harmless.
+  const signalPlayoutCut = (breakEvent: any, asset: any) => {
+    const playoutLimit = breakEvent?.playoutLimit;
+    if (typeof playoutLimit !== "number" || !Number.isFinite(playoutLimit)) {
+      return;
+    }
+    // The ad's own length. breakEvent.duration is already capped by the
+    // limit, so it cannot be the comparison.
+    const assetDuration = firstPositive(
+      asset?.duration,
+      breakEvent?.dateRange?.duration,
+    );
+    const assetPlayout = playoutLimit - (asset?.startOffset ?? 0);
+    if (assetDuration !== undefined && assetPlayout < assetDuration) {
+      dispatchEvent("adplayoutlimit", { view_ad_asset_id: asset?.identifier });
+    }
+  };
 
   // One break may contain multiple ad assets. INTERSTITIAL_ASSET_STARTED
   // fires per asset; view_ad_asset_id carries hls.js's internal identifier
   // (generateAssetIdentifier output) rather than any VAST Ad ID.
+  // Ms into the break before the viewer may skip, from the HLS skip control:
+  // the asset list's SKIP-CONTROL.OFFSET, or X-SKIP-CONTROL-OFFSET on the
+  // EXT-X-DATERANGE. hls.js parses neither but keeps both on the break. A break
+  // marked X-RESTRICT="SKIP" is not skippable at all, so it has no offset.
+  // Absent, not 0, when the stream says nothing: 0 would mean "skippable at
+  // once".
+  const skipOffsetOf = (breakEvent: any): number | undefined => {
+    if (breakEvent?.restrictions?.skip === true) {
+      return undefined;
+    }
+    const raw =
+      breakEvent?.assetListResponse?.["SKIP-CONTROL"]?.OFFSET ??
+      breakEvent?.dateRange?.attr?.["X-SKIP-CONTROL-OFFSET"];
+    const seconds =
+      raw === undefined || raw === null ? Number.NaN : Number(raw);
+    return Number.isFinite(seconds) && seconds >= 0
+      ? toMilliseconds(seconds)
+      : undefined;
+  };
+
   const handleInterstitialAssetStarted = guard(
     "assetStarted",
     (_event: any, data: any) => {
@@ -358,21 +635,30 @@ export const setupHlsMonitoring = (
       const assetIndex = data?.assetListIndex;
       const breakId = breakEvent?.identifier ?? breakEvent?.dateRange?.id;
 
+      flushPendingAdError();
+      activeAssetPlayer = data?.player;
+
       // adplay, not adplaying. hls.js raises this when it selects and attaches
       // the asset player - bufferAssetPlayer runs after the trigger - so no
       // frame has rendered and none may ever. An ad sitting paused on its first
       // frame reaches here exactly the same. The impression is derived in
       // nucleusState, from the media element actually reporting playback.
-      dispatchEvent("adplay", {
+      dispatchAdEvent("adplay", {
         view_ad_break_id: breakId,
         view_ad_asset_id: assetId,
         view_ad_asset_index: assetIndex,
         view_ad_asset_url: asset?.uri,
+        // The host serving this ad's media. The break opened with the list's
+        // host, which is an ad server, not the CDN the creative comes from.
+        view_ad_asset_hostname: asset?.uri ? getHostName(asset.uri) : undefined,
         // Length of this one ad, as against view_ad_duration which covers the
         // whole break. Nullable on the asset item, so guarded.
         view_ad_asset_duration:
           asset?.duration > 0 ? toMilliseconds(asset.duration) : undefined,
+        view_ad_skip_time_offset: skipOffsetOf(breakEvent),
       });
+
+      signalPlayoutCut(breakEvent, asset);
     },
   );
 
@@ -385,10 +671,21 @@ export const setupHlsMonitoring = (
       const asset = data?.asset ?? data?.assetItem;
       const breakEvent = data?.event;
 
-      dispatchEvent("adended", {
+      // Played to its end: whatever it raised on the way, it did not fail
+      dropPendingAdError();
+      activeAssetPlayer = undefined;
+
+      signalPlayoutCut(breakEvent, asset);
+      dispatchAdEvent("adended", {
         view_ad_break_id: breakEvent?.identifier ?? breakEvent?.dateRange?.id,
         view_ad_asset_id: asset?.identifier,
         view_ad_asset_index: data?.assetListIndex,
+        // The ad's real length. At adplay hls.js only had the length the
+        // playlist declared; once the ad's media loads it replaces that with
+        // the measured one, and sums those into the break's duration. Sent
+        // again here so view_ad_asset_duration and view_ad_duration agree.
+        view_ad_asset_duration:
+          asset?.duration > 0 ? toMilliseconds(asset.duration) : undefined,
       });
     },
   );
@@ -417,19 +714,34 @@ export const setupHlsMonitoring = (
   // The ad request itself leaving, as distinct from the break opening. Only
   // stamped for a preroll, since that is the one whose latency the viewer
   // experiences as the video failing to start.
+  // Breaks whose asset list request has gone out and not yet been answered
+  // with an adresponse row. Keyed by break id, like the request itself.
+  const openListRequests = new Set<string>();
+
   const handleAssetListLoading = guard(
     "assetListLoading",
     (_event: any, data: any) => {
       const event = data?.event;
+      // hls.js 1.7.4 re-fetches a played preroll's list once the last midroll
+      // is behind the playhead: its buffer preloader still sees the preroll on
+      // the timeline. Nothing will play from it, and reporting it added an
+      // adRequest/adResponse at 0:00 and inflated view_ad_request_count. The
+      // matching response is dropped too, as no request is left open for it.
+      if (event?.hasPlayed === true) {
+        return;
+      }
       const breakId = event?.identifier ?? event?.dateRange?.id;
 
+      openListRequests.add(breakId ?? "break");
       // Correlates this request with the response that answers it. Timestamp
       // order is not enough: a pod fetch and a waterfall both put several
       // requests in flight at once, and the replies can come back interleaved.
-      dispatchEvent("adrequest", {
+      dispatchAdEvent("adrequest", {
         view_ad_break_id: breakId,
         view_ad_request_id: breakId,
         view_ad_tag_url: event?.assetListUrl,
+        player_playhead_time: requestPlayheadOf(event),
+        ...breakFieldsOf(event),
       });
 
       // Preroll latency is the one a viewer reads as the video failing to
@@ -441,24 +753,64 @@ export const setupHlsMonitoring = (
     },
   );
 
+  // The break a list request belongs to, for the rows that precede its
+  // adbreakstart. hls.js fetches the list ahead of the break, so without these
+  // the request rows would carry the previous break's position and offset.
+  const breakFieldsOf = (event: any) => ({
+    view_ad_break_position: breakPositionOf(event?.cue),
+    view_ad_time_offset: toMilliseconds(breakOffsetOf(event)),
+    view_ad_duration:
+      event?.duration > 0 ? toMilliseconds(event.duration) : undefined,
+    view_ad_asset_hostname: event?.assetListUrl
+      ? getHostName(event.assetListUrl)
+      : undefined,
+  });
+
+  // The playhead for a list request and its response. When the break is
+  // opening now - playback reached it, or a seek went past it - that is the
+  // break's own position, like its adbreakstart: QA saw the request of a seek
+  // past the 0:40 break at 0:52 (the seek target, read from the element) and
+  // its response a millisecond later at 0:40 (hls.js had switched). A list
+  // hls.js fetches ahead of a break still to come keeps the live position.
+  const requestPlayheadOf = (event: any): number | undefined => {
+    const breakStart = Number(breakOffsetOf(event));
+    if (!Number.isFinite(breakStart)) {
+      return undefined;
+    }
+    const contentTime = Number(
+      (videoContainer as HTMLVideoElement)?.currentTime,
+    );
+    const opening =
+      openBreakId !== undefined ||
+      event?.cue?.pre === true ||
+      (Number.isFinite(contentTime) && contentTime >= breakStart - 0.5);
+    return opening ? toMilliseconds(breakStart) : undefined;
+  };
+
   // Closes the request. The pair gives ad server latency at the backend
-  // without the SDK computing a duration of its own.
+  // without the SDK computing a duration of its own. Once per request: the
+  // break-start path below may have answered it already.
+  const answerListRequest = (event: any, assets: any) => {
+    const breakId = event?.identifier ?? event?.dateRange?.id;
+    if (!openListRequests.delete(breakId ?? "break")) {
+      return;
+    }
+
+    dispatchAdEvent("adresponse", {
+      view_ad_break_id: breakId,
+      view_ad_request_id: breakId,
+      player_playhead_time: requestPlayheadOf(event),
+      ...breakFieldsOf(event),
+      // Zero is a no-fill, which is a different thing from an error and
+      // needs to be visible as one.
+      view_ad_response_count: Array.isArray(assets) ? assets.length : undefined,
+    });
+  };
+
   const handleAssetListLoaded = guard(
     "assetListLoaded",
     (_event: any, data: any) => {
-      const event = data?.event;
-      const breakId = event?.identifier ?? event?.dateRange?.id;
-      const assets = data?.assetListResponse?.ASSETS;
-
-      dispatchEvent("adresponse", {
-        view_ad_break_id: breakId,
-        view_ad_request_id: breakId,
-        // Zero is a no-fill, which is a different thing from an error and
-        // needs to be visible as one.
-        view_ad_response_count: Array.isArray(assets)
-          ? assets.length
-          : undefined,
-      });
+      answerListRequest(data?.event, data?.assetListResponse?.ASSETS);
     },
   );
 
@@ -471,7 +823,7 @@ export const setupHlsMonitoring = (
       const breakId = breakEvent?.identifier ?? breakEvent?.dateRange?.id;
       const errorDetails = data?.error?.message ?? data?.details;
 
-      dispatchEvent("aderror", {
+      const payload = {
         view_ad_break_id: breakId,
         view_ad_asset_id: assetId,
         view_ad_asset_index: data?.assetListIndex,
@@ -484,9 +836,96 @@ export const setupHlsMonitoring = (
         // hls.js forces fatal false on the interstitial payload itself, so the
         // underlying error is what says whether the break survived.
         view_ad_error_fatal: data?.error?.fatal ?? data?.fatal,
-      });
+      };
+
+      if (payload.view_ad_error_fatal === true) {
+        dropPendingAdError();
+        sendAdError(payload);
+        return;
+      }
+
+      // Keep the first error of a run of retries. A segment the ad's own
+      // player then loads is the retry succeeding.
+      if (pendingAdError === undefined) {
+        const assetHls = activeAssetPlayer?.hls;
+        const onRecovered = () => dropPendingAdError();
+        // A new attempt: the ad is still trying, so the wait starts over
+        const onRetry = () => {
+          if (pendingAdError !== undefined) {
+            clearTimeout(pendingAdError.timer);
+            pendingAdError.timer = setTimeout(
+              flushPendingAdError,
+              AD_ERROR_RECOVERY_MS,
+            );
+          }
+        };
+        assetHls?.on?.(hlsPlayer.Events.FRAG_LOADED, onRecovered);
+        assetHls?.on?.(hlsPlayer.Events.FRAG_LOADING, onRetry);
+        pendingAdError = {
+          payload,
+          timer: setTimeout(flushPendingAdError, AD_ERROR_RECOVERY_MS),
+          stopWatching: () => {
+            assetHls?.off?.(hlsPlayer.Events.FRAG_LOADED, onRecovered);
+            assetHls?.off?.(hlsPlayer.Events.FRAG_LOADING, onRetry);
+          },
+        };
+      }
     },
   );
+
+  // The break's asset list itself failed: the URL 404ed, timed out, did not
+  // parse, or one of its entries was unusable. hls.js reports these through
+  // ERROR with these details, not through a dedicated event, and it fetches
+  // lists ahead of the break - so when the list fails the break is often
+  // skipped and never opens. Without this a break whose list never loaded
+  // showed as nothing at all. If no break is open the failure is wrapped in
+  // its own adbreakstart and adbreakend, so the engine settles it as a break
+  // that failed rather than losing it.
+  const assetListErrorDetails = new Set(
+    [
+      hlsPlayer.ErrorDetails?.ASSET_LIST_LOAD_ERROR,
+      hlsPlayer.ErrorDetails?.ASSET_LIST_LOAD_TIMEOUT,
+      hlsPlayer.ErrorDetails?.ASSET_LIST_PARSING_ERROR,
+      hlsPlayer.ErrorDetails?.INTERSTITIAL_ASSET_ITEM_ERROR,
+    ].filter((name) => typeof name === "string"),
+  );
+
+  const handleAssetListError = (data: any) => {
+    const interstitial = data?.interstitial;
+    const breakId =
+      interstitial?.identifier ?? interstitial?.dateRange?.id ?? "break";
+    const wrapInBreak = openBreakId !== breakId;
+
+    if (wrapInBreak) {
+      openBreakId = breakId;
+      dispatchAdEvent("adbreakstart", {
+        view_ad_break_id: breakId,
+        view_ad_break_position: breakPositionOf(interstitial?.cue),
+        view_ad_time_offset: toMilliseconds(breakOffsetOf(interstitial)),
+        view_ad_asset_hostname: data?.url ? getHostName(data.url) : undefined,
+      });
+    }
+
+    dispatchAdEvent("aderror", {
+      view_ad_break_id: breakId,
+      view_ad_tag_url: data?.url ?? interstitial?.assetListUrl,
+      view_ad_error_source: "hlsjs",
+      view_ad_error_code: data?.details,
+      view_ad_error_message:
+        data?.error?.message ??
+        (data?.response?.code
+          ? `Asset list request failed (status ${data.response.code})`
+          : undefined) ??
+        data?.reason ??
+        String(data?.details),
+      view_ad_error_fatal: data?.error?.fatal ?? data?.fatal,
+    });
+
+    if (wrapInBreak) {
+      openBreakId = undefined;
+      dispatchAdEvent("adbreakend", {});
+    }
+  };
 
   const handleFragmentAborted = (
     canceledEvent: any,
@@ -530,6 +969,13 @@ export const setupHlsMonitoring = (
       event,
       err,
     } = data;
+
+    // An ad failure, not a content one: reported through the ad path and kept
+    // out of the view's player error and request failure fields.
+    if (assetListErrorDetails.has(errorDetails)) {
+      handleAssetListError(data);
+      return;
+    }
 
     const errorUrl = frag?.url ?? url ?? "";
     const errorContext = [
@@ -600,6 +1046,9 @@ export const setupHlsMonitoring = (
 
   if (videoContainer?.fp) {
     videoContainer.fp.destroyHlsMonitoring = () => {
+      // Runs before the view ends: an ad that errored and never moved again
+      // until the viewer left is still reported as the failure it was.
+      flushPendingAdError();
       hlstag.off(hlsPlayer.Events.MANIFEST_LOADED, handleManifestLoaded);
       hlstag.off(hlsPlayer.Events.LEVEL_LOADED, handleLevelLoaded);
       hlstag.off(hlsPlayer.Events.AUDIO_TRACK_LOADED, handleTrackLoaded);
@@ -658,6 +1107,10 @@ export const setupHlsMonitoring = (
           handleInterstitialAssetError,
         );
       }
+      videoContainer.removeEventListener?.("timeupdate", handleAdProgressTick);
+      videoContainer.removeEventListener?.("play", handleFirstPlay);
+      heldAdEvents.length = 0;
+      activeAssetPlayer = undefined;
       hlstag.off(
         hlsPlayer.Events.DESTROYING,
         videoContainer.fp?.destroyHlsMonitoring,
@@ -665,6 +1118,11 @@ export const setupHlsMonitoring = (
       delete videoContainer.fp?.destroyHlsMonitoring;
     };
   }
+
+  // The ad's progress rides the element's own timeupdate; nothing fires unless
+  // an asset player is held, so this costs nothing outside a break.
+  videoContainer?.addEventListener?.("timeupdate", handleAdProgressTick);
+  videoContainer?.addEventListener?.("play", handleFirstPlay);
 
   // Attach event listeners
   hlstag.on(hlsPlayer.Events.MANIFEST_LOADED, handleManifestLoaded);

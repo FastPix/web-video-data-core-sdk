@@ -19,13 +19,17 @@
 
     <video id="video-player" controls playsinline></video>
 
-    <script src="https://cdn.dashjs.org/latest/dash.all.min.js"></script>
+    <script
+      src="https://cdn.jsdelivr.net/npm/dashjs@5.2.0/dist/legacy/umd/dash.all.min.js"
+      integrity="sha384-j7HN11PW8I8I2UL9bLqNLlx3fp0p33jdVTsdRrFOhFLyuNcQ/5QzRQe0yjhikKKE"
+      crossorigin="anonymous"
+    ></script>
     <script src="../../dist/index.js"></script>
     <script>
       const video = document.getElementById("video-player");
 
       // Swap in your own .mpd; using a public DASH test stream here so the example runs end-to-end.
-      const src = "https://dash.akamaized.net/akamai/bbb_30fps/bbb_30fps.mpd";
+      const src = "{YOUR_STREAM_MPD_URL}";
 
       const player = dashjs.MediaPlayer().create();
       player.initialize(video, src, false);

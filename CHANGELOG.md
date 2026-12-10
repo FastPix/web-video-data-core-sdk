@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.1.1]
+
+### Added
+- **Ad events as beacons.** `adbreakstart`, `adrequest`, `adresponse`, `adplay`, `adplaying`, `adpause`, `adfirstquartile`, `admidpoint`, `adthirdquartile`, `adended`, `aderror`, and `adbreakend` are now sent as rows. Every ad row carries the full `view_ad_*` context and the cumulative ad counters, the same way request rows carry every `request_*` key.
+- **`adplaying`** is the SDK-observed first frame and is counted once per ad as the impression; a second `adplaying` for the same ad after an `adpause` is the resume.
+- **Quartile events** `adfirstquartile`, `admidpoint`, `adthirdquartile`, once per ad attempt. On hls.js they are inferred from the ad's own playhead and fire only when playback progresses through the threshold: a seek past a threshold fires nothing, a pause or stall never re-fires one. Wrappers forward their ad SDK's native quartile callbacks under the same names; a wrapper report and an engine crossing of the same threshold produce one row.
+- **`adrequest` / `adresponse`** rows for breaks that load an `X-ASSET-LIST`, stamped with the break's own position, offset, and duration.
+
+### How it works with HLS Interstitials
+- **Automatic with hls.js 1.6 or later.** Breaks signalled in the playlist with `EXT-X-DATERANGE` `CLASS="com.apple.hls.interstitial"` (pre-roll, mid-roll, and post-roll, using `X-ASSET-URI` or `X-ASSET-LIST`) are tracked from hls.js's `interstitialsManager` and its `INTERSTITIAL_*` / `ASSET_LIST_*` events. No extra code is needed beyond the existing `fastpixMetrix.tracker()` setup.
+- **Event mapping.** Break start and end come from the interstitial's start and end, `adplay` from each asset starting, `adplaying` from its first rendered frame, `adended` from the asset ending, and `aderror` from asset and asset-list errors. Quartiles and `adpause` are derived from the ad player's playhead and the media element.
+- **Skips need one call.** hls.js has no skip event, so call `video.fp.dispatch("adskipped")` just before `hls.interstitialsManager.skip()`; otherwise a skipped ad is reported as ended.
+
+### Fixed
+- `configure()` threw `ReferenceError: document is not defined` outside a browser (React Native, Node) because of a bare `document !== undefined` check. Restored the `typeof` guards from 1.0.7 and applied the same to the two `window` reads.
+
 ## [1.1.0]
 
 ### Added

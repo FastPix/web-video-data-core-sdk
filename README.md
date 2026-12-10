@@ -202,9 +202,6 @@ video_dynamic_range_type: "VIDEO_DYNAMIC_RANGE_TYPE", // player actually receive
 view_drm_level: "VIEW_DRM_LEVEL", // Widevine L1 (hardware) or L3 (software)
 view_cdn_edge_pop: "VIEW_CDN_EDGE_POP", // Edge location that served the view
 view_cdn_origin: "VIEW_CDN_ORIGIN", // Origin the CDN pulled from
-view_time_shift_enabled: true, // Live stream was paused or rewound
-player_captions_enabled: true, // Your UI offers captions
-player_pip_enabled: true, // Your UI offers picture in picture
 ```
 
 # Step 5: Advanced Customization with FastPix Data SDK
@@ -269,6 +266,32 @@ videoPlayerElement.fp.dispatch("videoChange", {
 
 	// Additional metadata can be included here 
 });
+```
+
+### Ad tracking (HLS Interstitials)
+
+With hls.js 1.6 or later, ad breaks signalled in the playlist with `EXT-X-DATERANGE` `CLASS="com.apple.hls.interstitial"` are tracked automatically: pre-roll, mid-roll, and post-roll, using `X-ASSET-URI` or `X-ASSET-LIST`. No extra setup is needed beyond the `tracker()` call above.
+
+The SDK sends these ad events with the full ad context:
+
+| Event | When |
+| --- | --- |
+| `adbreakstart` / `adbreakend` | The break opens / closes |
+| `adrequest` / `adresponse` | The break's `X-ASSET-LIST` is requested / loaded |
+| `adplay` | An ad starts loading |
+| `adplaying` | The ad's first frame is shown (counted as the impression) |
+| `adpause` | The viewer pauses the ad |
+| `adfirstquartile` / `admidpoint` / `adthirdquartile` | The ad reaches 25% / 50% / 75% |
+| `adended` | The ad finishes |
+| `adskipped` | The viewer skips the ad (see below) |
+| `aderror` | The ad or its asset list fails |
+
+**Skipping ads:** hls.js has no skip event, so tell the SDK just before you skip. Otherwise the skipped ad is reported as completed.
+
+```javascript
+// videoPlayerElement is the HTML5 <video> element representing your video player.
+videoPlayerElement.fp.dispatch("adskipped");
+hlsPlayerInstance.interstitialsManager.skip();
 ```
 
 # Detailed Usage:
