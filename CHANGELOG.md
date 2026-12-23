@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.1.2]
+
+### Fixed
+- After `videoChange`, the next video's view was lost because its events were sent in the same batch as the previous view's. Each batch now carries one view only.
+- A batch refused by the server (HTTP 400) was retried forever. Only network and 5xx errors are retried now.
+- The last batch of a view was sent twice (`sendBeacon` and `fetch`). It is now sent once.
+
 ## [1.1.1]
 
 ### Added
